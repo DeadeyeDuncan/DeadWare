@@ -103,7 +103,8 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     // would block itself. The test's own conflicts are added after a park, which a test can hold the loop in.
     // Lighting 5: with a detector, each launch records what it read (launchDetector) after beforeLaunch, which a test may set. ConfigDir is
     // configDir ("" unless a test gives a temp folder), so no host test can reach a real OpenRGB.json at its stop; the engine's folder stays.
-    DeviceHost Build(bool startup=false,string? exePath=null,Action<OpenRgbEngine>? beforeHost=null,Func<string,DeadWare.UpdateCore.LocationProtection>? folderCheck=null,string? startupFailure=null,LightingStore? store=null,HostLog? hostLog=null,IKeyPressSource? keys=null,IEverydaySignals? signals=null,IInputClock? input=null,AeroxMouse? mouse=null,Func<int,CancellationToken,Task<bool>>? portOpen=null,IHub? hub=null,HubDetector? detector=null,string configDir="")
+    // callClock (fix wave 5b): the clock of the 3 s OpenRGB call bound; real time unless a test gives one.
+    DeviceHost Build(bool startup=false,string? exePath=null,Action<OpenRgbEngine>? beforeHost=null,Func<string,DeadWare.UpdateCore.LocationProtection>? folderCheck=null,string? startupFailure=null,LightingStore? store=null,HostLog? hostLog=null,IKeyPressSource? keys=null,IEverydaySignals? signals=null,IInputClock? input=null,AeroxMouse? mouse=null,Func<int,CancellationToken,Task<bool>>? portOpen=null,IHub? hub=null,HubDetector? detector=null,string configDir="",TimeProvider? callClock=null)
     {
         var log=hostLog??this.log;
         Action<string>? prepare=detector is null?null:_=>{Volatile.Read(ref beforeLaunch)?.Invoke();var on=detector.Launching();lock(launchDetector)launchDetector.Add(on);};
@@ -120,7 +121,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
             return (found,ended is{} e&&LightingConflicts.Listed(live,e));
         });
         var options=new HostOptions(exePath??exe,configDir,lightingPath,Path.Combine(dir,"logs"),startup,"S-1-5-21-1",1);
-        return host=new DeviceHost(options,store??new LightingStore(lightingPath),engine,()=>session,scanner,time,log,startupFailure,keys:keys,signals:signals,input:input,mouse:mouse,hub:hub,detector:detector);
+        return host=new DeviceHost(options,store??new LightingStore(lightingPath),engine,()=>session,scanner,time,log,startupFailure,callClock:callClock,keys:keys,signals:signals,input:input,mouse:mouse,hub:hub,detector:detector);
     }
     void Start(DeviceHost h)=>run=h.RunAsync(CancellationToken.None);
     // Fake time AdvanceUntil may move without its condition before it fails, so a host cadence that slows down fails the test instead of

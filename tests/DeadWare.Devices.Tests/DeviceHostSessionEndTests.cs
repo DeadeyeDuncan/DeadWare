@@ -12,7 +12,10 @@ namespace DeadWare.Devices.Tests;
 // thread with a clock of its own that never moves; the detector goes to a temp OpenRGB.json. No test reaches a real hub or lock.
 public sealed partial class DeviceHostTests
 {
-    const string SessionEndLine="session ending: handing the hub back";
+    const string SessionEndLine="session ending: handing the hub back",AnsweredLine="session ending: answering the window";
+    // Fix wave 5b (D4): the answer's own line is written on the stop's thread just before the answer completes, so the detector's line
+    // before it proves the write came first, on every run.
+    void DetectorBeforeAnswer(){var lines=AllLines();var d=Array.IndexOf(lines,"openrgb hub detector: on (at stop)");Assert.InRange(d,0,Array.IndexOf(lines,AnsweredLine)-1);}
     // The log's lines without their time prefix, in order.
     string[] AllLines()=>LogLines("").Select(l=>l.TrimEnd('\r')).Where(l=>l.Length>0).Select(l=>l[(l.IndexOf(' ')+1)..]).ToArray();
     int LineCount(string line)=>AllLines().Count(l=>l==line);
@@ -51,7 +54,7 @@ public sealed partial class DeviceHostTests
             Assert.False(run!.IsCompleted);
             Assert.False(runner.At(0).HasExited);
             var lines=AllLines();
-            var order=new[]{SessionEndLine,"host stopping","hub: let go (lighting has stopped)","hub: hardware mode sent","openrgb hub detector: on (at stop)"}
+            var order=new[]{SessionEndLine,"host stopping","hub: let go (lighting has stopped)","hub: hardware mode sent","openrgb hub detector: on (at stop)",AnsweredLine}
                 .Select(l=>Array.IndexOf(lines,l)).ToArray();
             Assert.DoesNotContain(-1,order);
             Assert.Equal(order.OrderBy(i=>i),order);
@@ -88,6 +91,7 @@ public sealed partial class DeviceHostTests
         await answer.WaitAsync(RealTimeCap);
         Assert.Equal(1,LineCount("hub hand-back did not finish in time"));
         Assert.True(DetectorOn(file));
+        DetectorBeforeAnswer();
         await run!.WaitAsync(RealTimeCap);
     }
 
@@ -171,5 +175,85 @@ public sealed partial class DeviceHostTests
         finally{await Task.Run(worker.Dispose).WaitAsync(RealTimeCap);}
         Assert.False(hubLock.Held);
         Assert.Equal(hubLock.Enters,hubLock.Exits);
+    }
+
+    // Fix wave 5b (D1): the session end stops as a Stop request does. A blocking conflict stopped OpenRGB more than its 4 s floor ago; it clears
+    // in the very scan during which the session ends: the window gets Stopping before that scan returns, and the scan starts nothing.
+    [Fact]
+    public async Task A_session_end_during_a_conflict_check_is_Stopping_and_starts_nothing()
+    {
+        SaveMode("driven");
+        var hub=new FakeHub();
+        var signals=new FakeSignals();
+        var h=Build(signals:signals,hub:hub,detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        lock(conflicts)conflicts.Add(DeadLight);
+        await AdvanceUntil(()=>h.State.Status==HostStatus.Blocked);
+        await Until(()=>runner.At(0).HasExited);
+        await RunFor(TimeSpan.FromSeconds(6),DeviceHost.Tick);
+        var states=Recorded(h);
+        var hold=NewHold();
+        Volatile.Write(ref scanHold,hold);
+        await AdvanceUntil(()=>hold.Parked);
+        lock(conflicts)conflicts.Clear();
+        var answer=signals.EndSession()!;
+        await Until(()=>Copy(states).Any(s=>s.Status==HostStatus.Stopping));
+        Assert.False(run!.IsCompleted);                    // the scan is still parked: Stopping came first
+        hold.Release();
+        await answer.WaitAsync(RealTimeCap);
+        await run.WaitAsync(RealTimeCap);
+        Assert.Equal(1,runner.Count);
+        Assert.DoesNotContain(Copy(states),s=>s.Status==HostStatus.Starting);
+    }
+
+    // Fix wave 5b (D3): a session end while the conflict gate waits for OpenRGB's stop, with an OpenRGB slower to exit than the window's 3 s:
+    // the answer comes without waiting for that exit (the hub was let go before the stop), the detector is written, and OpenRGB's stop goes on.
+    [Fact]
+    public async Task A_session_end_during_the_conflict_stop_does_not_wait_for_OpenRGBs_exit()
+    {
+        SaveMode("driven");
+        var file=DetectorFile();
+        var hub=new FakeHub();
+        var signals=new FakeSignals();
+        var h=Build(signals:signals,hub:hub,detector:new HubDetector(),configDir:Path.GetDirectoryName(file)!);Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(hub));
+        runner.At(0).IgnoresKill=true;
+        lock(conflicts)conflicts.Add(DeadLight);
+        await AdvanceUntil(()=>runner.At(0).Killed);
+        await Until(()=>time.Waiting(OpenRgbEngine.ExitWait));   // the engine waits up to 5 s of fake time, which does not move
+        var at=time.GetUtcNow();
+        await signals.EndSession()!.WaitAsync(RealTimeCap);
+        Assert.Equal(at,time.GetUtcNow());
+        Assert.True(DetectorOn(file));
+        DetectorBeforeAnswer();
+        Assert.False(run!.IsCompleted);                    // the final engine stop waits for OpenRGB's exit
+        runner.At(0).Exit();
+        await run.WaitAsync(RealTimeCap);
+        Assert.Equal(1,LineCount("host stopped"));
+    }
+
+    // Fix wave 5b (D6): a session end while an OpenRGB call hangs under the host's lock: the call is made to fail at once, so the answer comes
+    // without the call's 3 s bound passing (its clock is the test's fake time, which does not move), and the hub is handed back.
+    [Fact]
+    public async Task A_session_end_during_a_hung_OpenRGB_call_does_not_wait_out_its_bound()
+    {
+        SaveMode("driven");
+        var file=DetectorFile();
+        var hub=new FakeHub();
+        var signals=new FakeSignals();
+        var h=Build(signals:signals,hub:hub,detector:new HubDetector(),configDir:Path.GetDirectoryName(file)!,callClock:time);Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(hub));
+        session.HangWhen=call=>call=="UpdateLeds";
+        await AdvanceUntil(()=>session.Hanging);
+        var at=time.GetUtcNow();
+        await signals.EndSession()!.WaitAsync(RealTimeCap);
+        Assert.Equal(at,time.GetUtcNow());
+        Assert.Equal(1,hub.LetGos);
+        Assert.Equal("noLighting",LastAllow(hub).Reason);
+        Assert.True(DetectorOn(file));
+        session.HangWhen=null;
+        await run!.WaitAsync(RealTimeCap);
     }
 }

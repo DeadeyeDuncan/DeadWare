@@ -127,11 +127,16 @@ internal sealed class DeviceHost : IAsyncDisposable
     readonly EverydayState everyday;
     readonly Action onPress,onSuspend,onResume;
     readonly Action<bool> onLock;
-    // Fix wave 5 (F5): the session end logs, then stops as a StopRequest does, with the cancel made on the thread pool, never on the watcher's
-    // thread (a cancel runs the loop's continuations on the thread that makes it). Its answer is handedBack, set once the stop has passed the
-    // hand-back and the detector write, or thrown before them; never later work, so the watcher's thread waits on nothing that needs it.
+    // Fix wave 5 (F5): the session end logs, then stops as a StopRequest does, on the thread pool, never on the watcher's thread (a cancel runs
+    // the loop's continuations on the thread that makes it). Its answer is handedBack, set once the stop has passed the hand-back and the
+    // detector write, or thrown before them; never later work, so the watcher's thread waits on nothing that needs it.
+    // Fix wave 5b: on the pool, first the session is dropped (D6: an OpenRGB call hanging under gate fails at once instead of at its 3 s bound;
+    // BoundedSession.Abort only sets a flag and OpenRgbSession.Abort takes its client out with one Interlocked.Exchange, so this is safe off the
+    // lock and against the stop path's own Abort, as OnEngineChanged already does it), then the StopRequest itself (D1: Stopping with the
+    // message cleared, raised, then the cancel), so a conflict check in flight sees Stopping and starts nothing.
     readonly Func<Task> onSessionEnd;
     readonly TaskCompletionSource handedBack=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    volatile bool sessionEnded;
     string? shortcutProblem;
     bool shortcutRetry;
     // Task 5, sleep and wake (amendment 4): from the suspend signal until WakeDelay after the first resume signal (everyday.Quiet) nothing
@@ -192,9 +197,15 @@ internal sealed class DeviceHost : IAsyncDisposable
         // Lighting 5: the hub goes quiet from the suspend signal itself (safe from any thread), not at the loop's next turn, which may be
         // inside an awaited engine stop for up to 5 s when the PC suspends.
         onPress=()=>{everyday.Press();Wake();};onLock=l=>{everyday.SetLocked(l);Wake();};onSuspend=()=>{hub?.Quiet();everyday.SetSuspended();Wake();};onResume=()=>{everyday.SetResumed();Wake();};
-        onSessionEnd=()=>{log.Write("session ending: handing the hub back");_=Task.Run(()=>{try{stopCts.Cancel();}catch(ObjectDisposedException){}});return handedBack.Task;};
-        if(signals is not null){signals.ShortcutPressed+=onPress;signals.LockChanged+=onLock;signals.Suspending+=onSuspend;signals.Resumed+=onResume;signals.SessionEnding+=onSessionEnd;}
+        // Made before the session end's handler, which drops it.
         session=new BoundedSession(sessionFactory(),callClock);
+        onSessionEnd=()=>
+        {
+            log.Write("session ending: handing the hub back");sessionEnded=true;
+            _=Task.Run(()=>{try{session.Abort();_=HandleAsync(new StopRequest());}finally{try{stopCts.Cancel();}catch(ObjectDisposedException){}}});
+            return handedBack.Task;
+        };
+        if(signals is not null){signals.ShortcutPressed+=onPress;signals.LockChanged+=onLock;signals.Suspending+=onSuspend;signals.Resumed+=onResume;signals.SessionEnding+=onSessionEnd;}
         this.mouse=mouse;
         this.hub=hub;
         service=new(session,time,log,mouse,hub);
@@ -414,7 +425,7 @@ internal sealed class DeviceHost : IAsyncDisposable
                 }
                 OpenRgbConfig.HubDetectorOn(options.ConfigDir,log);
             }
-            finally{handedBack.TrySetResult();}   // fix wave 5: the session end's answer, before OpenRGB's stop
+            finally{if(sessionEnded) log.Write("session ending: answering the window");handedBack.TrySetResult();}   // fix wave 5: the session end's answer, before OpenRGB's stop
             session.Abort();
             try{await engine.StopAsync().ConfigureAwait(false);}catch(Exception e){log.Write("engine stop failed: "+e.Message);}
             log.Write("host stopped");
@@ -505,7 +516,9 @@ internal sealed class DeviceHost : IAsyncDisposable
         // The client goes before the OpenRGB it talks to, so nothing waits on a process being killed. The stop keeps OpenRGB's restart
         // history (F4 item 3, whole-branch review D8, D9): it counts towards the give-up, the start once the gate opens again waits out the
         // backoff from the stop, and after a give-up only lighting turned off and on starts OpenRGB again.
-        if(stop){session.Abort();await engine.StopAsync(keepHistory:true).ConfigureAwait(false);}
+        // Fix wave 5b (D3): the wait ends at once on the stop token, as the deliberate stop's does (fix wave 1, D10); the engine's own stop goes
+        // on and the host's final engine stop waits for it.
+        if(stop){session.Abort();await engine.StopAsync(keepHistory:true).WaitAsync(ct).ConfigureAwait(false);}
         // F2 (spec: a press while OpenRGB is still starting is applied at once): the first launch can take up to PortWait, so it isn't
         // awaited here; the loop carries on and wakes once it resolves.
         if(start) Launch(ct);

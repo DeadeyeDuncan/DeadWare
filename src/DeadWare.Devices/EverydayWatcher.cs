@@ -49,6 +49,8 @@ internal sealed class EverydayWatcher:IEverydaySignals
     // Test seams, on the watcher thread: before and after it takes the pending shortcut request (true = there was one to take).
     internal Action? BeforeTake;
     internal Action<bool>? AfterTake;
+    // Test seam (fix wave 5b, D2): the hidden window, so a test can send it the session's messages; zero when there is none.
+    internal IntPtr Window=>window;
 
     public EverydayWatcher(HostLog log)
     {

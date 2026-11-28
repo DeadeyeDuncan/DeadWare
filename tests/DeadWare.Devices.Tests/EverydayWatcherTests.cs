@@ -124,6 +124,34 @@ public sealed class EverydayWatcherTests
         Assert.InRange(sw.ElapsedMilliseconds,180,2000);
     }
 
+    // Fix wave 5b (D2): the two messages sent to this test's own watcher's hidden window, through its window procedure. Only a message to that
+    // window: it ends nothing. The query is answered 1 and raises nothing; a cancelled end raises nothing; the end raises once and the window's
+    // thread does not answer until the host's task completes; a second end raises nothing. What only the hardware test can show: that Windows
+    // sends these to the helper's window at a real sign-out, restart or shut-down, and that it waits for the answer before ending the helper.
+    [DllImport("user32.dll",EntryPoint="SendMessageW")] static extern nint SendMessage(nint window,uint message,nint wParam,nint lParam);
+    [Fact]
+    public async Task The_window_answers_the_session_end_once_and_waits_for_the_host()
+    {
+        using var w=new EverydayWatcher(new HostLog(null));
+        Assert.NotEqual(0,(nint)w.Window);
+        var raised=0;
+        var answer=new TaskCompletionSource();
+        w.SessionEnding+=()=>{Interlocked.Increment(ref raised);return answer.Task;};
+        Task<nint> Send(uint message,nint wParam)=>Task.Run(()=>SendMessage(w.Window,message,wParam,0));
+        Assert.Equal(1,await Send(0x11,1).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0,await Send(0x16,0).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0,Volatile.Read(ref raised));
+        var end=Send(0x16,1);
+        await Task.Delay(300);
+        Assert.Equal(1,Volatile.Read(ref raised));
+        Assert.False(end.IsCompleted);                    // the window's thread waits for the host's answer
+        answer.SetResult();
+        Assert.Equal(0,await end.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0,await Send(0x16,1).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1,await Send(0x11,1).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1,Volatile.Read(ref raised));
+    }
+
     [Fact]
     public void The_wait_ends_at_the_answer_and_without_a_listener()
     {
