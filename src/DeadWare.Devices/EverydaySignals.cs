@@ -10,6 +10,10 @@ internal interface IEverydaySignals:IDisposable
     event Action<bool>? LockChanged;     // true = locked
     event Action? Suspending;
     event Action? Resumed;
+    // Fix wave 5 (F5): the Windows session ends (sign-out, restart, shut-down). Raised once per run on the watcher's thread, which then waits
+    // for the returned task (the hub handed back) at most EverydayWatcher.SessionEndWait of real time. A handler returns at once, and its
+    // task never needs the watcher's thread.
+    event Func<Task>? SessionEnding;
     // Why the shortcut, lock and sleep handling are unavailable, or null.
     string? Problem{get;}
     // Sets (or with null clears) the global shortcut. True = registered or cleared; false = Windows refused it; null = no answer within
