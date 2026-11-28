@@ -6,11 +6,15 @@ namespace DeadWare.Devices;
 
 // Lighting 4, everyday: one background thread ("Everyday") with a hidden top-level window that is never shown (not a message-only window:
 // those get no session or power broadcasts). It delivers the global shortcut (RegisterHotKey, named in this file alone), lock and unlock,
-// and sleep and wake. Events are raised on this thread; nothing here takes a host lock. The shortcut is logged as words only.
+// and sleep and wake; fix wave 5, the session's end, where this thread waits a bounded time for the host's answer. Events are raised on this
+// thread; nothing here takes a host lock. The shortcut is logged as words only.
 // The Windows functions this file may import are exactly the list KeyPressRuleTests holds for it.
 internal sealed class EverydayWatcher:IEverydaySignals
 {
     const uint Hotkey=0x0312,SessionChange=0x02B1,PowerBroadcast=0x0218,Timer=0x0113,SetMessage=0x8000+1,StopMessage=0x8000+2; // WM_HOTKEY, WM_WTSSESSION_CHANGE, WM_POWERBROADCAST, WM_TIMER, WM_APP+1, WM_APP+2
+    const uint QueryEndSession=0x0011,EndSession=0x0016;  // WM_QUERYENDSESSION, WM_ENDSESSION
+    // Fix wave 5 (F5): how long the window's thread waits at the session's end for the hub to be handed back (Windows allows about 5 s).
+    public static readonly TimeSpan SessionEndWait=TimeSpan.FromSeconds(3);
     const int Locked=7,Unlocked=8;                         // WTS_SESSION_LOCK, WTS_SESSION_UNLOCK
     const int Suspend=4,ResumeSuspend=7,ResumeAutomatic=0x12; // PBT_APMSUSPEND, PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC
     const int HotkeyId=1,RetryTimer=1,RetryMs=5000,RetryTries=12;
@@ -32,7 +36,7 @@ internal sealed class EverydayWatcher:IEverydaySignals
     volatile string? problem;
     Request? pending;
     // Watcher thread only.
-    bool sessionRegistered,suspended;
+    bool sessionRegistered,suspended,ended;
     int sessionTries;
     IntPtr power;
 
@@ -40,6 +44,7 @@ internal sealed class EverydayWatcher:IEverydaySignals
     public event Action<bool>? LockChanged;
     public event Action? Suspending;
     public event Action? Resumed;
+    public event Func<Task>? SessionEnding;
     public string? Problem=>problem;
     // Test seams, on the watcher thread: before and after it takes the pending shortcut request (true = there was one to take).
     internal Action? BeforeTake;
@@ -177,6 +182,11 @@ internal sealed class EverydayWatcher:IEverydaySignals
                 case StopMessage:
                     TearDown(w);
                     return IntPtr.Zero;
+                case QueryEndSession or EndSession:
+                    var (answer,raise,now)=SessionEnd(ended,message,wParam);
+                    ended=now;
+                    if(raise&&!WaitAnswer(SessionEnding,SessionEndWait)) log.Write("session ending: the hub was not handed back within 3 s");
+                    return answer;
             }
         }
         catch(Exception e){log.Write("Everyday watcher: "+e.Message);}
@@ -198,6 +208,18 @@ internal sealed class EverydayWatcher:IEverydaySignals
         ResumeSuspend=>(suspended,false),
         _=>(false,suspended),
     };
+
+    // Fix wave 5 (F5): the query is allowed (a shut-down can still be cancelled); the end with wParam non-zero is raised once per run, the end
+    // with wParam zero (cancelled) is not. Answer: what the window returns.
+    internal static (nint Answer,bool Raise,bool Ended) SessionEnd(bool ended,uint message,nint wParam)
+        =>message==QueryEndSession?(1,false,ended):(0,wParam!=0&&!ended,ended||wParam!=0);
+    // Raises the session end and waits on this thread for the host's answer (the hub handed back) at most limit of real time; true when it
+    // came in time or nobody listens. Windows ends the process once the window returns.
+    internal static bool WaitAnswer(Func<Task>? raise,TimeSpan limit)
+    {
+        if(raise?.Invoke() is not{} answer) return true;
+        try{return answer.Wait(limit);}catch(AggregateException){return true;}
+    }
 
     void Apply(IntPtr w,Request r)
     {

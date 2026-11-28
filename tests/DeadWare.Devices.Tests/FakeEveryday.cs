@@ -13,6 +13,7 @@ sealed class FakeSignals:IEverydaySignals
     public event Action<bool>? LockChanged;
     public event Action? Suspending;
     public event Action? Resumed;
+    public event Func<Task>? SessionEnding;
     public volatile Func<Shortcut?,bool?>? Refuse;
     public volatile string? Trouble;
     public string? Problem=>Trouble;
@@ -23,6 +24,8 @@ sealed class FakeSignals:IEverydaySignals
     public void Lock(bool locked)=>LockChanged?.Invoke(locked);
     public void Suspend()=>Suspending?.Invoke();
     public void Resume()=>Resumed?.Invoke();
+    // The host's answer to the session end; null with nobody listening.
+    public Task? EndSession()=>SessionEnding?.Invoke();
     public void Dispose(){}
 }
 

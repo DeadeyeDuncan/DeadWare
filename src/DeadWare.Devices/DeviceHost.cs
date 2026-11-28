@@ -127,6 +127,11 @@ internal sealed class DeviceHost : IAsyncDisposable
     readonly EverydayState everyday;
     readonly Action onPress,onSuspend,onResume;
     readonly Action<bool> onLock;
+    // Fix wave 5 (F5): the session end logs, then stops as a StopRequest does, with the cancel made on the thread pool, never on the watcher's
+    // thread (a cancel runs the loop's continuations on the thread that makes it). Its answer is handedBack, set once the stop has passed the
+    // hand-back and the detector write, or thrown before them; never later work, so the watcher's thread waits on nothing that needs it.
+    readonly Func<Task> onSessionEnd;
+    readonly TaskCompletionSource handedBack=new(TaskCreationOptions.RunContinuationsAsynchronously);
     string? shortcutProblem;
     bool shortcutRetry;
     // Task 5, sleep and wake (amendment 4): from the suspend signal until WakeDelay after the first resume signal (everyday.Quiet) nothing
@@ -187,7 +192,8 @@ internal sealed class DeviceHost : IAsyncDisposable
         // Lighting 5: the hub goes quiet from the suspend signal itself (safe from any thread), not at the loop's next turn, which may be
         // inside an awaited engine stop for up to 5 s when the PC suspends.
         onPress=()=>{everyday.Press();Wake();};onLock=l=>{everyday.SetLocked(l);Wake();};onSuspend=()=>{hub?.Quiet();everyday.SetSuspended();Wake();};onResume=()=>{everyday.SetResumed();Wake();};
-        if(signals is not null){signals.ShortcutPressed+=onPress;signals.LockChanged+=onLock;signals.Suspending+=onSuspend;signals.Resumed+=onResume;}
+        onSessionEnd=()=>{log.Write("session ending: handing the hub back");_=Task.Run(()=>{try{stopCts.Cancel();}catch(ObjectDisposedException){}});return handedBack.Task;};
+        if(signals is not null){signals.ShortcutPressed+=onPress;signals.LockChanged+=onLock;signals.Suspending+=onSuspend;signals.Resumed+=onResume;signals.SessionEnding+=onSessionEnd;}
         session=new BoundedSession(sessionFactory(),callClock);
         this.mouse=mouse;
         this.hub=hub;
@@ -394,17 +400,21 @@ internal sealed class DeviceHost : IAsyncDisposable
         catch(OperationCanceledException){}
         finally
         {
-            lock(gate){status=HostStatus.Stopping;engineActive=false;}
-            StopWatching();
-            log.Write("host stopping");
-            // Lighting 5: the hand-back comes first, since the window ends the helper 5 s after Stop and OpenRGB's exit wait alone can take
-            // 5 s; then OpenRGB's hub detector goes back on, in every mode, so a start by 0.22 finds the hub.
-            if(hubHost is not null)
+            try
             {
-                lock(gate){hubWhy=(HubReasons.NoLighting,null);hubHost.Allow(HubReasons.NoLighting);}
-                await hubHost.LetGoAsync().ConfigureAwait(false);
+                lock(gate){status=HostStatus.Stopping;engineActive=false;}
+                StopWatching();
+                log.Write("host stopping");
+                // Lighting 5: the hand-back comes first, since the window ends the helper 5 s after Stop and OpenRGB's exit wait alone can take
+                // 5 s; then OpenRGB's hub detector goes back on, in every mode, so a start by 0.22 finds the hub.
+                if(hubHost is not null)
+                {
+                    lock(gate){hubWhy=(HubReasons.NoLighting,null);hubHost.Allow(HubReasons.NoLighting);}
+                    await hubHost.LetGoAsync().ConfigureAwait(false);
+                }
+                OpenRgbConfig.HubDetectorOn(options.ConfigDir,log);
             }
-            OpenRgbConfig.HubDetectorOn(options.ConfigDir,log);
+            finally{handedBack.TrySetResult();}   // fix wave 5: the session end's answer, before OpenRGB's stop
             session.Abort();
             try{await engine.StopAsync().ConfigureAwait(false);}catch(Exception e){log.Write("engine stop failed: "+e.Message);}
             log.Write("host stopped");
@@ -1314,7 +1324,7 @@ internal sealed class DeviceHost : IAsyncDisposable
     {
         lock(gate){if(disposed) return;disposed=true;}
         try{stopCts.Cancel();}catch(ObjectDisposedException){}
-        if(signals is not null){signals.ShortcutPressed-=onPress;signals.LockChanged-=onLock;signals.Suspending-=onSuspend;signals.Resumed-=onResume;}
+        if(signals is not null){signals.ShortcutPressed-=onPress;signals.LockChanged-=onLock;signals.Suspending-=onSuspend;signals.Resumed-=onResume;signals.SessionEnding-=onSessionEnd;}
         engine.Changed-=OnEngineChanged;
         session.DeviceListUpdated-=OnDeviceListUpdated;
         if(hub is not null) hub.Changed-=Wake;
