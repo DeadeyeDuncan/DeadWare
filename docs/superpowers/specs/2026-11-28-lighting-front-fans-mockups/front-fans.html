@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lighting: the front fans mockup</title>
+<style>
+  :root { --bg:#0b0f17; --card:#111722; --line:#1f2937; --ink:#e6edf6; --mute:#8b98ab; --acc:#5ee0ff; --warn:#ffcf5e; --good:#52e08a; --bad:#ff9aa5; --cool:#3fe0c5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+  .page { padding:18px 22px 40px; max-width:1120px; margin:0 auto; }
+  h1 { font-size:20px; margin:0; font-weight:600; }
+  h2 { font-size:15px; margin:30px 0 4px; font-weight:600; }
+  .sub { color:var(--mute); font-size:12px; margin:2px 0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 15px; }
+  .card h3 { margin:0; font-size:15px; font-weight:600; }
+  .mute { color:var(--mute); font-size:11.5px; }
+  .sec { border-top:1px solid var(--line); margin-top:11px; padding-top:10px; }
+  .sec > b { display:block; font-size:12px; font-weight:600; margin-bottom:6px; letter-spacing:.02em; }
+  .btn { border:1px solid #33415a; border-radius:7px; padding:4px 11px; font:inherit; font-size:12px; color:var(--ink); background:#131b29; cursor:pointer; }
+  .btn:hover { border-color:#4a5d80; }
+  .btn.on { border-color:var(--acc); color:var(--acc); background:#12283a; }
+  .btn.main { border-color:var(--acc); color:#06202b; background:var(--acc); font-weight:600; }
+  .note { margin-top:10px; padding:8px 10px; border-radius:8px; background:#0e1520; border:1px dashed #2a3850; color:var(--mute); font-size:11.5px; }
+  .dim { opacity:.38; }
+  .new { display:inline-block; font-size:10px; font-weight:700; letter-spacing:.06em; color:#06202b; background:var(--acc); border-radius:4px; padding:0 5px; margin-left:8px; vertical-align:2px; }
+  .new[hidden] { display:none; }
+
+  /* the mockup's own controls, not part of the app */
+  .try { border:1px dashed #3a4a66; border-radius:10px; padding:9px 12px; margin:0 0 12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#0d131d; }
+  .try > span { color:var(--warn); font-size:11.5px; font-weight:600; margin-right:4px; }
+  .try > em { color:var(--mute); font-style:normal; font-size:11.5px; flex-basis:100%; }
+
+  /* imitation of the app window */
+  .app { border:1px solid var(--line); border-radius:12px; padding:14px 16px 16px; background:#0d121b; position:relative; }
+  .head { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; flex-wrap:wrap; gap:10px; }
+  .head .t { font-size:18px; font-weight:600; }
+  .tools { display:flex; align-items:center; gap:16px; font-size:12.5px; flex-wrap:wrap; }
+  .switch { width:38px; height:20px; border-radius:10px; background:#2a3444; position:relative; cursor:pointer; flex:none; display:inline-block; vertical-align:middle; border:0; padding:0; }
+  .switch::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:#aab6c8; transition:left .12s; }
+  .switch.on { background:var(--acc); }
+  .switch.on::after { left:21px; background:#06202b; }
+  .switch.fixed { cursor:default; }
+  .reason { border:1px solid #5a4a1c; background:#231d0c; color:#ffe3a0; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12.5px; }
+  .cols { display:grid; grid-template-columns:1fr 320px; gap:14px; align-items:start; }
+  @media (max-width:900px) { .cols { grid-template-columns:1fr; } }
+  svg text { font-family:"Segoe UI",system-ui,sans-serif; }
+  svg [hidden] { display:none; }
+  .zone { display:flex; align-items:center; justify-content:space-between; padding:7px 0; border-top:1px solid var(--line); font-size:12.5px; }
+  .zone:first-of-type { border-top:0; }
+  .sw { width:18px; height:18px; border-radius:5px; display:inline-block; vertical-align:middle; margin-right:8px; border:1px solid #0006; }
+
+  /* Settings imitation */
+  .tabs { display:flex; flex-wrap:wrap; gap:16px; border-bottom:1px solid var(--line); margin-bottom:12px; font-size:12.5px; color:var(--mute); }
+  .tabs span { padding:0 0 7px; }
+  .tabs .sel { color:var(--ink); border-bottom:2px solid var(--acc); }
+  .set h4 { font-size:13px; font-weight:600; margin:18px 0 6px; }
+  .set .line { display:flex; gap:9px; align-items:flex-start; padding:3px 0; font-size:12.5px; }
+  .set .how { margin:2px 0 6px 25px; color:var(--mute); font-size:11.5px; }
+  .mk { flex:none; width:16px; height:16px; border-radius:50%; font-size:10.5px; font-weight:700; line-height:16px; text-align:center; margin-top:1px; font-style:normal; }
+  .mk.ok { background:#123a25; color:var(--good); }
+  .mk.no { background:#3d1a20; color:var(--bad); }
+  .mk.wa { background:#3a2f10; color:var(--warn); }
+  .err { color:var(--bad); font-size:12px; margin-top:6px; }
+  .box { border:1px solid #33415a; border-radius:7px; padding:5px 9px; background:#0f1622; color:var(--mute); font-size:12px; display:inline-block; min-width:240px; }
+
+  /* dialog */
+  .veil { position:fixed; inset:0; background:#000a; display:flex; align-items:center; justify-content:center; padding:16px; z-index:10; }
+  .veil[hidden] { display:none; }
+  .dlg { background:#151c29; border:1px solid #33415a; border-radius:12px; padding:18px 20px; max-width:480px; width:100%; box-shadow:0 18px 60px #000c; }
+  .dlg h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
+  .dlg p { margin:8px 0; font-size:12.5px; }
+  .dlg .foot { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap; }
+
+  /* tables */
+  .tbl { width:100%; border-collapse:collapse; font-size:12.5px; }
+  .tbl td { padding:5px 8px; border-bottom:1px solid #161e2b; }
+  .scroll { overflow-x:auto; }
+  .when td:first-child { font-weight:600; width:34%; vertical-align:top; }
+  .when td { vertical-align:top; }
+
+  ol.calls { margin:6px 0 0; padding-left:20px; }
+  ol.calls li { margin:6px 0; }
+  .chk { display:flex; gap:8px; align-items:flex-start; font-size:12.5px; cursor:pointer; }
+  .chk i { flex:none; width:16px; height:16px; border:1px solid #55637a; border-radius:3px; margin-top:1px; text-align:center; line-height:14px; font-style:normal; font-size:11px; color:#06202b; }
+  .chk.on i { background:var(--acc); border-color:var(--acc); }
+
+  /* new on this page: the large fans, the effect list and its settings */
+  .fcols { display:grid; grid-template-columns:minmax(220px,300px) 1fr; gap:14px; align-items:start; }
+  .stick { position:sticky; top:10px; }
+  #big { display:block; margin:0 auto; height:min(740px,calc(100vh - 170px)); min-height:430px; aspect-ratio:2/5; max-width:100%; border-radius:12px; border:1px solid var(--line); background:#070a10; }
+  .stage { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:30px; margin:8px 0; font-size:12.5px; }
+  .grp { font-size:11px; color:var(--mute); letter-spacing:.05em; text-transform:uppercase; margin:11px 0 5px; }
+  .grp:first-child { margin-top:0; }
+  .fxs, .seg { display:flex; flex-wrap:wrap; gap:6px; }
+  .btn small { color:var(--mute); font-size:10px; margin-left:6px; }
+  .ctl { display:flex; align-items:center; gap:6px 10px; padding:5px 0; font-size:12.5px; flex-wrap:wrap; }
+  .ctl > span:first-child { flex:none; width:118px; color:var(--mute); }
+  .rg { display:flex; align-items:center; gap:7px; flex:1; min-width:150px; }
+  .rg input { flex:1; min-width:70px; accent-color:#5ee0ff; }
+  .rg em { font-style:normal; color:var(--mute); font-size:11px; white-space:nowrap; }
+  .rg b { font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .pic { position:relative; margin-top:6px; }
+  .pic svg { display:block; }
+  .pic canvas { position:absolute; left:67.222%; top:21.333%; width:12.222%; height:53.333%; pointer-events:none; }
+  .pick { width:100%; font:inherit; font-size:12.5px; color:var(--ink); background:#0f1622; border:1px solid #33415a; border-radius:7px; padding:5px 8px; color-scheme:dark; }
+  .off { opacity:.38; pointer-events:none; }
+  .off .off { opacity:1; }
+  .chk.rad { margin:7px 0 0 2px; }
+  .chk.rad i { border-radius:50%; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Lighting · front fans mockup · the Lighting Node Pro</h1>
+  <div class="sub">This page works. The fans in the pictures really move: each of the 48 lights is worked out one by one, the way DeadWare would do it. Pick effects, move the sliders, and use the yellow "Try it" bars to act out what would happen on your PC; everything else is how the app would look. Colours, numbers and timings are examples. The dashed yellow bars and the blue NEW tags are not part of the app. Nothing on this page touches your PC's lights.</div>
+
+  <!-- ================= PART 1 ================= -->
+  <h2>1 · The fans, moving</h2>
+  <div class="sub">Three fans, 16 lights each: 4 at the centre and 12 round the rim. Pick an effect and watch. The fans get their own effect list; the rest of the desk carries on as now. Effects marked "later" are not in the first version I propose (choice 2 near the end).</div>
+
+  <div class="try"><span>Try it · the desk's colours are…</span>
+    <button class="btn on" data-pal="sb">steel blue + orange</button>
+    <button class="btn" data-pal="tv">teal + violet</button>
+    <button class="btn" data-pal="one">one colour</button>
+    <button class="btn" data-pal="rb">rainbow</button>
+    <em>Every fan effect takes its colours from the desk: the colours in the Wave's Colours list. Change them and the fans change with them. "rainbow" is that list left empty.</em>
+  </div>
+  <div class="try"><span>Try it · the desk's effect is…</span>
+    <button class="btn" data-desk="static">Static</button>
+    <button class="btn on" data-desk="wave">Wave</button>
+    <button class="btn" data-desk="breathing">Breathing</button>
+    <button class="btn" data-desk="spectrum">Spectrum</button>
+    <em>"Follow the desk" does exactly this. "First Light" ends in it. The other effects keep the desk's colours and do their own thing. With one colour the desk's Wave stands still, as today.</em>
+  </div>
+
+  <div class="app">
+    <div class="head"><div><div class="t">Front fans, seen from the front of the case</div><div class="mute">a large view, so you can judge the effects · top fan at the top</div></div></div>
+    <div class="fcols">
+      <div class="stick">
+        <canvas id="big"></canvas>
+        <div class="stage" id="stageBox"><span id="stage" class="mute"></span><button class="btn" id="replay">Replay</button></div>
+        <div class="chk" id="chkSlow"><i></i><span>25 pictures a second
+          <div class="mute">The speed I aim for. It is a guess at what the fans' box can take; the real number is measured on your PC. Untick it to see about 60 a second, as your screen draws.</div></span></div>
+      </div>
+      <div>
+        <div class="card"><div id="fxList"></div></div>
+        <div class="card" style="margin-top:12px">
+          <h3 id="fxName"></h3><div class="mute" id="fxScope"></div>
+          <p id="fxDesc" style="margin:8px 0 6px"></p>
+          <div id="ctlA"></div>
+        </div>
+        <div class="note">How true is this picture? The 16 lights per fan, 4 at the centre and 12 round the rim, are certain. Which light is which inside a fan, the direction round the rim, how each fan is turned in your case, and how smooth the real fans look, are to be confirmed on your PC. The glow is my guess at how the frosted rings spread the light.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PART 2 ================= -->
+  <h2>2 · The Lighting page: the front fans are live, and get their own card</h2>
+  <div class="sub">The inside-the-PC picture is the one you approved. New: the three front fans show what they are doing, light by light, and their card holds the effect list. Both follow the switch in part 3.</div>
+
+  <div class="try"><span>Try it · the front fans switch (part 3) is…</span>
+    <button class="btn on" data-sw="1">on</button>
+    <button class="btn" data-sw="0">off, as after the update</button>
+    <em>Off is how it is right after the update: the fans keep their rainbow and the card says what it says today.</em>
+  </div>
+
+  <div class="app">
+    <div class="head">
+      <div><div class="t">Lighting</div><div class="mute" id="statusLine"></div></div>
+      <div class="tools">
+        <span><i class="switch on fixed"></i> &nbsp;Lights on</span>
+        <span class="dim" title="Fixed on this page">Brightness · 80% <input type="range" value="80" disabled style="accent-color:#5ee0ff;vertical-align:middle;width:110px"></span>
+      </div>
+    </div>
+    <div class="reason" id="pageReason" hidden></div>
+
+    <div class="cols">
+      <div class="card">
+        <h3>Inside the PC</h3><div class="mute">side window, front on the right · tap a part to change its colours</div>
+        <div class="pic">
+        <svg viewBox="0 0 720 450" width="100%">
+          <defs>
+            <filter id="glow2" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+          <text x="150" y="16" font-size="9.5" fill="#6c7a8f">rear</text><text x="566" y="16" font-size="9.5" fill="#6c7a8f" text-anchor="end">front</text>
+          <rect x="140" y="22" width="440" height="418" rx="10" fill="#090d14" stroke="#33415a" stroke-width="2.5"/>
+          <g filter="url(#glow2)"><rect class="dk" data-hub="1" data-p=".18" data-a="fill" x="160" y="38" width="118" height="26" rx="6" fill="#4682b4"/><rect class="dk" data-hub="1" data-p=".47" data-a="fill" x="290" y="38" width="118" height="26" rx="6" fill="#4682b4"/><rect class="dk" data-hub="1" data-p=".77" data-a="fill" x="420" y="38" width="118" height="26" rx="6" fill="#4682b4"/></g>
+          <text x="160" y="80" font-size="10" fill="#8b98ab" id="hubCap">radiator fans 1–3 · Corsair iCUE LINK hub</text>
+          <circle cx="186" cy="150" r="30" fill="none" stroke="#33415a" stroke-width="3"/><circle cx="186" cy="150" r="5" fill="#33415a"/>
+          <text x="186" y="198" font-size="9.5" fill="#6c7a8f" text-anchor="middle">rear fan, unlit</text>
+          <rect x="236" y="100" width="210" height="150" rx="6" fill="#0e131c" stroke="#232f42"/>
+          <g filter="url(#glow2)"><circle class="dk" data-hub="1" data-p=".38" data-a="stroke" cx="306" cy="168" r="30" fill="#0b1118" stroke="#4682b4" stroke-width="7"/></g>
+          <text x="306" y="222" font-size="10" fill="#c9d3e0" text-anchor="middle">pump</text>
+          <text x="306" y="235" font-size="9" fill="#8b98ab" text-anchor="middle" id="pumpCap" hidden>own effect</text>
+          <g filter="url(#glow2)"><rect class="dk" data-p=".58" data-a="fill" x="392" y="112" width="8" height="112" rx="2" fill="#4682b4"/><rect class="dk" data-p=".62" data-a="fill" x="408" y="112" width="8" height="112" rx="2" fill="#4682b4"/></g>
+          <text x="404" y="240" font-size="10" fill="#c9d3e0" text-anchor="middle">RAM ×2</text>
+          <rect x="170" y="270" width="290" height="50" rx="6" fill="#141b27" stroke="#2b384d"/>
+          <g filter="url(#glow2)"><text class="dk" data-p=".36" data-a="fill" x="250" y="302" font-size="17" font-weight="700" fill="#4682b4" letter-spacing="1.5">GIGABYTE</text></g>
+          <text x="172" y="336" font-size="10" fill="#c9d3e0">graphics card</text>
+          <g fill="none" stroke="#18202d" stroke-width="5"><circle cx="528" cy="140" r="25"/><circle cx="528" cy="216" r="25"/><circle cx="528" cy="292" r="25"/></g>
+          <g fill="none" stroke="#141b26" stroke-width="3"><circle cx="528" cy="140" r="8.5"/><circle cx="528" cy="216" r="8.5"/><circle cx="528" cy="292" r="8.5"/></g>
+          <text x="528" y="342" font-size="10" fill="#c9d3e0" text-anchor="middle">front fans ×3</text>
+          <text x="528" y="355" font-size="9" fill="#8b98ab" text-anchor="middle" id="ffCap"></text>
+          <rect x="150" y="372" width="420" height="58" rx="6" fill="#0d121a" stroke="#1e2939"/><text x="360" y="405" font-size="10" fill="#465367" text-anchor="middle">power supply</text>
+        </svg>
+        <canvas id="small"></canvas>
+        </div>
+        <div class="mute" style="margin-top:6px">The other parts here follow the pretend desk from part 1, so you can compare the fans with them. While iCUE runs (part 3) all lighting stops, as today: they are drawn unlit, and the hub's parts grey.</div>
+      </div>
+
+      <div class="card">
+        <h3>Front fans <span class="new">NEW</span></h3><div class="mute" id="cardSub"></div>
+        <div class="note" id="ownNote" hidden></div>
+        <div id="cardOn">
+          <div class="sec"><b>Effect <span class="new">NEW</span></b>
+            <select class="pick" id="fxSel" aria-label="Effect"></select>
+            <div class="mute" id="fxDescB" style="margin:6px 0 4px"></div>
+            <div id="ctlB"></div>
+            <button class="btn" id="playB" style="margin-top:6px" hidden>Play First Light now</button>
+          </div>
+          <div class="sec"><b>Colours <span class="new">NEW</span></b>
+            <div id="zones"></div>
+            <div class="mute" id="zoneNote" style="margin-top:4px"></div>
+          </div>
+        </div>
+        <div class="sec" id="briSec"><b>Brightness <span class="new" id="briNew">NEW</span></b><div class="mute" id="briNote"></div></div>
+        <div class="sec" id="ccSec"><b>Colour correction <span class="new" id="ccNew">NEW</span></b><div class="mute" id="ccNote"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PART 3 ================= -->
+  <h2>3 · Settings → Lighting, with the front fans switch</h2>
+  <div class="sub">New: the front fans switch and the choice under it. The iCUE lines are the ones you have today; they now count for the front fans too. The rest of this page is as it is today.</div>
+
+  <div class="try"><span>Try it · iCUE on this PC is…</span>
+    <button class="btn" id="tryIcue">Start iCUE (pretend)</button>
+    <em>Click the switch below, off and on again, to see what DeadWare asks. Start iCUE (pretend) first to see it refuse. If DeadWare already drives the fans when iCUE starts, it lets go at once. The fans show the box's own effect, unless iCUE lights them itself. As today, all other lighting stops too while iCUE runs: see part 2.</em>
+  </div>
+
+  <div class="app set">
+    <div class="head"><div><div class="t">Settings</div></div></div>
+    <div class="tabs"><span>Monitoring</span><span>Appearance</span><span>Widget</span><span>Pop-outs</span><span>Startup</span><span>History and alerts</span><span class="sel">Lighting</span></div>
+
+    <div class="line"><i class="switch on fixed"></i><span>Enable lighting</span></div>
+
+    <h4 class="dim">OpenRGB location</h4>
+    <div class="dim"><span class="box">C:\Program Files\OpenRGB\OpenRGB.exe</span> <span class="btn">Browse…</span></div>
+
+    <h4 class="dim">Corsair iCUE LINK hub</h4>
+    <div class="line dim"><i class="switch on fixed"></i><span>DeadWare drives the hub<div class="mute">On. DeadWare is driving the hub. As today.</div></span></div>
+
+    <!-- FRONT FANS -->
+    <h4>Front fans (Corsair Lighting Node Pro) <span class="new">NEW</span></h4>
+    <div class="line"><button class="switch" id="swFan" aria-label="DeadWare drives the front fans"></button><span>DeadWare drives the front fans
+      <div class="mute" id="fanState"></div></span></div>
+    <div class="mute" style="margin-top:4px">When this is on, DeadWare sets each of the fans' 48 lights itself, many times a second. The fans' box only lights them. It has no fan plug and cannot change their speed, so nothing about cooling changes.</div>
+    <div class="err" id="fanErr" hidden></div>
+    <div class="reason" id="fanLetGo" style="margin:8px 0 0" hidden></div>
+
+    <div id="storedBox">
+    <div style="margin-top:12px;font-size:12.5px">With the switch on, whenever DeadWare has let go of the fans, they show:</div>
+    <div class="chk rad" data-st="rainbow"><i></i><span>the box's own rainbow, as today</span></div>
+    <div class="chk rad" data-st="desk"><i></i><span>a simple built-in effect in your desk's colours <span class="mute">· my advice</span>
+      <div class="mute">The box has a few simple effects of its own, in up to two colours. DeadWare gives it your desk's first two colours each time it hands the fans back. To be confirmed on your PC: that the box takes this at once and keeps it. If the box does not keep it, we talk again about what the fans show then.</div></span></div>
+    <div class="mute" style="margin:6px 0 0 26px">That is: after Quit DeadWare, during an update, and after you sign out of Windows. Also from power-on until DeadWare starts, if the box keeps it while the PC is off: to be confirmed on your PC; the fans may be dark then. While iCUE runs, iCUE may light them itself.</div>
+    </div>
+
+    <!-- ICUE -->
+    <h4>iCUE</h4>
+    <div class="mute">iCUE and DeadWare can't both drive the hub or the front fans. <span class="new" style="margin-left:0">NEW</span> the last four words. iCUE stays installed. DeadWare shows these lines and never changes them for you.</div>
+    <div id="icueLines" style="margin-top:6px"></div>
+
+    <h4 class="dim">DeadLight</h4>
+    <div class="mute dim">As today.</div>
+    <h4 class="dim">Conflicts</h4>
+    <div class="mute dim">The list of programs that are running right now and would fight DeadWare over the lights, as today.</div>
+  </div>
+
+  <!-- ================= PART 4 ================= -->
+  <h2>4 · What DeadWare does with the fans, moment by moment (nothing to look at)</h2>
+  <div class="card scroll">
+    <table class="tbl when">
+      <tbody>
+        <tr><td>Lights off: the switch, the shortcut, idle or lock</td><td>The fans go dark with everything else, as today. DeadWare keeps hold of them, so nothing blinks.</td></tr>
+        <tr><td>Quit DeadWare, lighting switched off, or Update &amp; restart</td><td>DeadWare first hands the fans back to their box. The box should then show what you chose in part 3. Whether it still does after the PC was switched off is to be confirmed on your PC; the fans may be dark until DeadWare starts.</td></tr>
+        <tr><td>You sign out, restart or shut down Windows</td><td>The background helper is built to hand the fans back first, the same way as the hub. That has not been tried on a real PC yet, for the hub or the fans. If it does not happen, the fans lose power with the PC, or are expected to fall back by themselves (see "The background helper itself dies").</td></tr>
+        <tr><td>The PC sleeps</td><td>DeadWare sends nothing. After waking it waits about 10 seconds, as today, then takes the fans again and paints them. If First Light is the chosen effect, it plays then. What the fans show during those seconds is to be confirmed on your PC.</td></tr>
+        <tr><td>iCUE or a Corsair service starts</td><td>DeadWare lets go of the fans at once and says why. When they are gone it takes the fans again by itself. While iCUE runs, all other lighting stops too, as today.</td></tr>
+        <tr><td>DeadWare's window crashes</td><td>Nothing changes: the background helper keeps driving the fans, as it keeps the other lights on today.</td></tr>
+        <tr><td>The background helper itself dies</td><td>The box is expected to fall back by itself after some seconds of silence. How many seconds, and what it then shows, is to be confirmed on your PC. DeadWare restarts the helper, which takes the fans again.</td></tr>
+        <tr><td>Going back to 0.23.0</td><td>Whenever DeadWare stops in the normal way, it leaves things so that OpenRGB can take the fans again. The older version then puts them on Rainbow Wave, as it does today; to be confirmed on your PC. If the older version shows dark fans (the helper was ended, not stopped), start and quit 0.24.0 once.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ================= CALLS ================= -->
+  <h2>Choices I made for you (say a number to change one)</h2>
+  <div class="card" style="max-width:900px">
+    <ol class="calls">
+      <li><b>The switch is in Settings → Lighting and is off after the update.</b> Switching it on asks first. Switching it off gives the fans back to OpenRGB, which should put them on their rainbow again; to be confirmed on your PC. Either way all lights blink once for some seconds, because OpenRGB has to restart.</li>
+      <li><b>The first version has eight effects:</b> Follow the desk, First Light, Lighthouse, Hearth, Meteor Shower, Scanner, Slow Drift and Gears. They give the most to look at for the work. <b>Later:</b> Ripple, Two Tides, Fill and Drain, Firework, Spin Cycle, Night Sky, Double Beat, Thermometer and Storm. All seventeen work on this page, so you can judge; say which to swap in or out.</li>
+      <li><b>First Light is an effect you pick from the list.</b> It plays when DeadWare starts, when the PC wakes, and when you press "Play First Light now". Then the fans settle into the desk's look. It can play again every so many minutes; on this page it comes back after seconds so you need not wait. The other way would be an opening that plays before whichever effect you picked; say if you prefer that.</li>
+      <li><b>"Follow the desk" means the same effect, colours and speed as the keyboard and the rest.</b> A Wave travels through the fans light by light, not as one block.</li>
+      <li><b>"The desk's colours" are the colours in the Wave's Colours list, whichever effect the desk runs.</b> With one colour, the fans' own effects add a lighter shade of it; the desk's Wave is then one still colour, as today, and so is Follow the desk. With none, they use the full rainbow, as the Wave does: an effect that needs two colours gets two that travel slowly round it. Follow the desk on Static or Breathing uses the shared colour or a fan's own, and on Spectrum the full colour circle, as every device does.</li>
+      <li><b>Each fan can have its own colour in the calm effects:</b> Follow the desk (with Static or Breathing), Gears, Spin Cycle and Double Beat. Effects that paint all three fans as one picture use the desk's colours.</li>
+      <li><b>Effects that react to the PC use the processor temperature DeadWare already reads.</b> That is the Thermometer, on the "later" list.</li>
+      <li><b>Not included: effects that react to sound.</b> They would need DeadWare to listen to the PC's sound, which it does not do.</li>
+      <li><b>Brightness and colour correction follow the desk.</b> The page's Brightness and the card's own Brightness and Colour correction work on the fans as on every other device. That is new: today they do not reach the fans. Lights off means dark. The picture shows colours before brightness, as today, so the Brightness slider in part 2 is fixed.</li>
+      <li><b>When DeadWare has let go of the fans, they show a simple built-in effect in your desk's colours</b>, if the check on your PC shows the box takes it and keeps it. If the box does not keep it, we talk again about what the fans show then.</li>
+      <li><b>No speed check and no readings.</b> The fans' box only lights them. It cannot change or read their speed, so there is nothing to compare and no warning dialog like the hub's.</li>
+      <li><b>About 25 pictures a second is the aim.</b> Whether the box takes that, and whether the fast effects look smooth at it, is to be confirmed on your PC. Part 1 starts with the box ticked, so you see that speed; untick it to compare.</li>
+      <li><b>iCUE running, or a Corsair service running, blocks the take-over</b>, as for the hub. DeadWare shows it and never changes it for you.</li>
+      <li><b>The radiator fans on the hub are not part of this step.</b> They stay one colour each, as today. The same effects could come to them later; say if you want that.</li>
+      <li><b>This would be version 0.24.0.</b></li>
+    </ol>
+  </div>
+
+  <h2>Five things I will ask your approval for separately</h2>
+  <div class="card" style="max-width:900px">
+    <ol class="calls">
+      <li><b>A read-only look at the fans' box. Done on 28 November, with your approval.</b> The box gave its version numbers and answered in 1 to 4 thousandths of a second. Nothing was changed.</li>
+      <li><b>One still picture: a different colour on each fan, held for half a minute. Approved by you; waiting for a moment when you are not gaming.</b> You tell me whether all three are steady and which colour is where. Then the test program stops sending, and you tell me what the fans do when nobody talks to the box, and after how long. The whole step rests on this one. If the picture is not steady, there are two more short tests before DeadWare lighting the fans itself is off the table; I ask for each.</li>
+      <li><b>The hand-back.</b> The test program hands the fans back to their box: does the box take a simple effect in your desk's colours at once, and keep it?</li>
+      <li><b>Finding where each light sits.</b> Lights come on one after another on each fan; you tell me where each one is. It may take more than one round.</li>
+      <li><b>How many pictures a second look smooth.</b> A moving dot at 10, 20, 30 and 40 a second, a few seconds each.</li>
+    </ol>
+    <div class="note">For every step that lights the fans you quit DeadWare first, from my instructions, and start it again afterwards: that puts the fans back on Rainbow Wave, as at every start. You have already told me that all three fans show a full, steady rainbow now. Still open, eyes only: what they show from power-on until you sign in, and what they show while DeadWare is quit.</div>
+  </div>
+</div>
+
+<!-- dialog -->
+<div class="veil" id="veil" hidden>
+  <div class="dlg" role="dialog" aria-modal="true">
+    <h3 id="dlgT"></h3>
+    <div id="dlgB"></div>
+    <div class="foot"><button class="btn" id="dlgNo">Cancel</button><button class="btn main" id="dlgYes"></button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var TAU = Math.PI * 2, WHITE = [1, 1, 1];
+
+  // ---------- small maths. A colour is [red, green, blue], each 0..1; more than 1 means "brighter than full" and spills toward white.
+  function cl(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function sm(a, b, x) { x = cl((x - a) / (b - a)); return x * x * (3 - 2 * x); }   // eased step from a to b
+  function fr(x) { return x - Math.floor(x); }
+  function hash(n) { return fr(Math.sin(n * 127.1 + 31.7) * 43758.5453); }
+  function gauss(d, w) { return Math.exp(-d * d / (w * w)); }                        // soft-edged shape: this is the drawing between lights
+  function wrap(a) { a %= TAU; return a < 0 ? a + TAU : a; }
+  function mix(a, b, k) { return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; }
+  function mul(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }
+  function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+  function lum(c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+  function hex(h) { return [parseInt(h.substr(1, 2), 16) / 255, parseInt(h.substr(3, 2), 16) / 255, parseInt(h.substr(5, 2), 16) / 255]; }
+  function hsv(h) { h = fr(h) * 6; var i = Math.floor(h), f = h - i, q = 1 - f; return i === 0 ? [1, f, 0] : i === 1 ? [q, 1, 0] : i === 2 ? [0, 1, f] : i === 3 ? [0, q, 1] : i === 4 ? [f, 0, 1] : [1, 0, q]; }
+  function h3(i, j, k) { return fr(Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function noise(x, y, z) {                                                          // smooth random field, 0..1
+    var i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), u = x - i, v = y - j, w = z - k;
+    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
+    return lerp(lerp(lerp(h3(i, j, k), h3(i + 1, j, k), u), lerp(h3(i, j + 1, k), h3(i + 1, j + 1, k), u), v),
+                lerp(lerp(h3(i, j, k + 1), h3(i + 1, j, k + 1), u), lerp(h3(i, j + 1, k + 1), h3(i + 1, j + 1, k + 1), u), v), w);
+  }
+
+  // ---------- the 48 lights on one tall picture. Unit = one rim radius. Fan 0 is the bottom fan, 2 the top.
+  // x, y: place on the picture (y up, 0 = centre of the middle fan). h: height, 0 bottom .. 1 top. a: angle on its ring. rim: 1 = rim, 0 = centre.
+  var D = 2.35, HT = 2 * D + 2, HC = [1 / HT, 0.5, 1 - 1 / HT], LIGHTS = [];
+  function light(f, rim, a) {
+    var r = rim ? 1 : 0.34, ly = r * Math.sin(a), y = (f - 1) * D + ly;
+    LIGHTS.push({ i: LIGHTS.length, f: f, rim: rim, a: a, x: r * Math.cos(a), ly: ly, y: y, h: (y + D + 1) / HT });
+  }
+  (function () { for (var f = 0; f < 3; f++) { var k; for (k = 0; k < 4; k++) light(f, 0, Math.PI / 4 + k * Math.PI / 2); for (k = 0; k < 12; k++) light(f, 1, k * TAU / 12); } })();
+
+  // ---------- the page's state and the pretend desk
+  var s = { fx: 'first', pal: 'sb', desk: 'wave', own: [0, 0, 0], slow: true, sw: true, busy: false, icue: false, stored: 'desk', err: '' };
+  var PALS = { sb: ['#4682b4', '#ff8a3d'], tv: ['#19d3b5', '#8a5cff'], one: ['#4682b4'] }, OWN = [hex('#52e08a'), hex('#ff8a3d'), hex('#c77dff')];
+  var NAMES = ['Bottom fan', 'Middle fan', 'Top fan'], DESKN = { 'static': 'Static', wave: 'Wave', breathing: 'Breathing', spectrum: 'Spectrum' };
+  var now = 0, T = 0, pal, onYes = null;
+
+  function makePal() {
+    var c = PALS[s.pal], P = {}, a, b;
+    if (c) {
+      a = hex(c[0]); b = c[1] ? hex(c[1]) : mix(a, WHITE, 0.5); P.one = !c[1];
+      P.at = function (u) { return mix(a, b, cl(u)); };                              // along the desk's colours, first .. last
+      P.cyc = function (u) { u = fr(u) * 2; return mix(a, b, u < 1 ? u : 2 - u); };  // round and round, the last back into the first
+    } else { a = hsv(0.6); b = hsv(0.07); P.one = false; P.at = function (u) { return hsv(cl(u) * 0.85); }; P.cyc = hsv; }
+    P.c = [a, b]; P.base = a;                                                        // base: the shared colour Static and Breathing use; it never moves
+    P.hot = mix(lum(a) > lum(b) ? a : b, WHITE, 0.42);                              // the brightest desk colour pushed toward white
+    P.fan = function (f) { return s.own[f] ? OWN[f] : P.c[0]; };                     // a fan's own colour, or the desk's first one
+    pal = P;
+  }
+  function turnPal() {                                                               // no desk colours chosen: the two colours travel slowly round the rainbow
+    if (PALS[s.pal]) return;
+    var a = pal.c[0] = hsv(now * 0.05 + 0.6), b = pal.c[1] = hsv(now * 0.05 + 0.93);
+    pal.hot = mix(lum(a) > lum(b) ? a : b, WHITE, 0.42);
+  }
+  // what the desk's effect gives a part at place w (0 rear .. 1 front) whose own colour is base
+  function deskCol(w, base, P) {
+    var e = s.desk, b;
+    if (e === 'static') return base;
+    if (e === 'breathing') { b = 0.5 - 0.5 * Math.cos(now * TAU / 4.5); return mul(base, 0.03 + 0.97 * b * b); }
+    if (e === 'spectrum') return hsv(now / 9);
+    return P.one ? P.c[0] : P.cyc(now * 0.16 - w * 0.5);                             // one colour: the real desk's Wave is one still colour too
+  }
+  function desk(L, P) { return deskCol(0.8 + 0.2 * L.h, s.own[L.f] ? OWN[L.f] : P.base, P); }
+  function rainbow(L) { return hsv(now * 0.14 - L.i / 48); }                         // the box's own Rainbow Wave
+  function stored(L, P) { return s.stored !== 'desk' ? rainbow(L) : P.one ? P.c[0] : mix(P.c[0], P.c[1], 0.5 - 0.5 * Math.cos(now * 0.7)); }
+
+  // ---------- the effects. Each is f(light, time, palette, settings) -> colour. "pre" runs once per picture for the few that share a state.
+  function R(k, l, d, a, b, fmt) { return { k: k, l: l, d: d, a: a, b: b, fmt: fmt }; }   // a slider 0..100
+  function O(k, l, o) { return { k: k, l: l, o: o, d: o[0][0] }; }                        // a choice
+  var SPEED = R('speed', 'Speed', 50, 'very slow', 'fast');
+  var G = ['Follows the desk', 'Staged sequences', 'All three fans as one picture', 'Each fan alone', 'Reacts to the PC'];
+  var FX = [
+    { id: 'follow', n: 'Follow the desk', g: 0, v1: 1, own: 1, c: [],
+      d: 'The fans do what the keyboard and the rest of the desk do: the same effect, the same colours, in step.',
+      f: function (L, t, P) { return desk(L, P); } },
+
+    { id: 'first', n: 'First Light', g: 1, v1: 1,
+      d: 'Your idea. The fans are dark; a ray of light shoots through all three; each fan catches it and whirls it round; the light spreads until every fan is lit, then settles into the desk\'s look.',
+      c: [SPEED, O('dir', 'Ray direction', [['up', 'Bottom to top'], ['down', 'Top to bottom'], ['diag', 'Diagonal']]), O('play', 'Plays', [['once', 'Once'], ['rep', 'Again and again']])],
+      f: function (L, t, P, S) {
+        var dn = S.dir === 'down', q = dn ? 1 - L.h : S.dir === 'diag' ? L.h + L.x * 0.07 : L.h, qc = dn ? 1 - HC[L.f] : HC[L.f], o = dn ? 2 - L.f : L.f;
+        var fade = 1, tgt = desk(L, P), hot = P.hot, out = [0, 0, 0], v, d;
+        if (S.play === 'rep') { t %= 15; fade = 1 - sm(13.3, 14.8, t); }
+        if (t > 0.3 && t < 2) {                                                       // the ray: a soft band with a tail that crumbles into embers
+          d = q - (-0.12 + 1.32 * (1 - Math.pow(1 - cl((t - 0.3) / 0.9), 1.4)));
+          v = gauss(d, 0.05) * 1.3;
+          if (d < 0) v += Math.exp(d / 0.17) * 0.55 * (0.4 + 0.6 * hash(L.i * 3.1 + Math.floor(t * 24))) * (1 - sm(1, 1.9, t));
+          out = mul(mix(hot, P.c[0], cl(-d * 3)), v);
+        }
+        var a = t - (0.3 + 0.9 * (1 - Math.pow(1 - (qc + 0.12) / 1.32, 1 / 1.4)));    // seconds since the ray crossed this fan's centre
+        if (a > 0) {
+          var sg = o % 2 ? -1 : 1, g = sm(2, 3.5, a), fin = sm(3.5, 4.3, a);          // g: the spread, fin: the settling
+          var head = (dn ? 1 : -1) * Math.PI / 2 + sg * TAU * (a < 2 ? 0.5 * a + 1 - Math.pow(1 - a / 2, 3) : 2 + 0.5 * (a - 2));   // two turns a second easing to half a turn
+          if (L.rim) {
+            var db = wrap(sg * (head - L.a)), len = 1.7 + (TAU - 1.7) * g;            // db: how far behind the spinning spot; len: the tail, growing until the ring closes
+            v = Math.max(gauss(Math.min(db, TAU - db), 0.42) * 1.25 * (1 - g), db < len ? Math.pow(1 - db / len, 1.6 * (1 - g)) : 0) * sm(0, 0.25, a);
+            v *= 1 + 0.35 * sm(3.1, 3.5, a) * (1 - fin);
+            out = add(out, mul(mix(hot, tgt, cl(0.75 * g * g + 0.25 * g * db / TAU + fin)), v));
+            if (a > 3.3 && a < 4.1 && hash(L.i * 9.7 + Math.floor(a * 18)) > 0.7) out = add(out, mul(WHITE, 0.7 * (1 - Math.abs(a - 3.7) / 0.4)));   // a brief sparkle as the ring closes
+          } else {
+            v = 0.1 * sm(0, 0.4, a) * (1 - g) + sm(3.3, 3.6, a) * (1 + 0.4 * (1 - fin));   // the centre comes on as the ring closes
+            out = add(out, mul(mix(hot, tgt, 0.4 + 0.6 * fin), v));
+          }
+        }
+        return mul(out, fade);
+      },
+      st: function (t, S) {
+        var rep = S.play === 'rep'; if (rep) t %= 15;
+        return t < 0.3 ? '1 of 5 · Dark' : t < 0.95 ? '2 of 5 · The ray crosses' : t < 2.9 ? '3 of 5 · Each fan catches it and spins it' : t < 4.4 ? '4 of 5 · The light spreads round each ring' :
+          t < 5.2 ? '5 of 5 · Settling into the desk\'s look' : !rep ? 'The desk\'s look · press Replay to see it again' : t > 13.3 ? 'Breathing out to dark' : 'The desk\'s look · again in ' + Math.ceil(15 - t);
+      } },
+
+    { id: 'fill', n: 'Fill and Drain', g: 1,
+      d: 'Pieces of light drop in one at a time and pile up until the whole stack is full; it glows for a moment, then the light runs out through the bottom like sand in an hourglass.',
+      c: [SPEED, R('piece', 'Piece size', 40, 'small', 'large'), O('dir', 'Fills', [['up', 'From the bottom up'], ['down', 'From the top down']])],
+      pre: function (t, P, S) {
+        var N = Math.round(16 - S.piece / 100 * 10), w = [], tot = 0, i, x, c = t % 13.5, o = this.o = { N: N, lv: 1, fall: -1, sh: 0 };
+        for (i = 0; i < N; i++) { w[i] = 1.2 - i / N; tot += w[i]; }
+        if (c < 8) { x = c / 8 * tot; for (i = 0; i < N; i++) { if (x < w[i]) { x /= w[i]; o.lv = i / N; o.fall = 1.1 - (1.1 - i / N) * x * x; break; } x -= w[i]; } }
+        else if (c < 10) o.sh = 1;
+        else o.lv = 1 - sm(10, 13, c);
+      },
+      f: function (L, t, P, S) {
+        var o = this.o, q = S.dir === 'down' ? 1 - L.h : L.h, z = 1 / o.N, col = P.at(q), p;
+        var v = o.lv > 0.001 ? (1 - sm(o.lv - 0.025, o.lv + 0.025, q)) * (0.8 + 0.2 * sm(0, 0.3, fr(q / z))) : 0;
+        if (o.sh) v *= 0.82 + 0.18 * Math.sin(t * 7 + L.i * 1.9);
+        if (o.fall >= 0) { p = sm(o.fall - 0.02, o.fall + 0.02, q) * (1 - sm(o.fall + z - 0.02, o.fall + z + 0.02, q)); if (p > v) { v = p * 1.15; col = mix(col, P.hot, 0.6); } }
+        return add(mul(P.c[0], 0.03), mul(col, v));
+      },
+      st: function (t) { t %= 13.5; return t < 8 ? '1 of 4 · Pieces fall and pile up' : t < 10 ? '2 of 4 · Full: a moment\'s glow' : t < 13 ? '3 of 4 · Draining out' : '4 of 4 · Dark'; } },
+
+    { id: 'firework', n: 'Firework', g: 1,
+      d: 'A spark climbs from the bottom fan, slowing as it rises; in the top fan it bursts, the whole ring flashes, and glowing pieces drift down through the fans and fade.',
+      c: [R('often', 'How often', 60, 'rarely', 'often'), R('size', 'Burst size', 50, 'small', 'big'), O('col', 'Colours', [['desk', 'The desk\'s colours'], ['new', 'A new desk colour per rocket']])],
+      f: function (L, t, P, S) {
+        var len = 3.8 + (100 - S.often) / 100 * 4, k = Math.floor(t / len), c = t - k * len, sz = 0.6 + S.size / 100 * 0.9, nw = S.col === 'new';
+        var col = nw ? P.at(hash(k * 5.1 + 1)) : P.c[1], alt = nw ? mix(col, WHITE, 0.4) : P.c[0], out = mul(P.c[0], 0.025), v, d;
+        if (c < 1.15) {                                                               // launch and climb
+          d = L.h - (0.03 + 0.83 * (1 - Math.pow(1 - cl(c), 2.2)));
+          v = (gauss(d, 0.03) + (d < 0 ? Math.exp(d / 0.09) * 0.3 : 0)) * gauss(L.x - (hash(k) - 0.5) * 0.5, 0.7) * (1 - sm(1, 1.15, c));
+          out = add(out, mul(mix(col, WHITE, 0.6), v));
+        }
+        if (c >= 1) {
+          var a = c - 1, end = 1 - sm(len - 1.6, len - 1.05, a), n = 6 + Math.round(S.size / 25), dr = (1 - Math.exp(-1.6 * a)) / 1.6;
+          if (L.f === 2) out = add(out, mul(mix(col, WHITE, a < 0.15 ? 0.8 : 0.3), a < 0.15 ? 1.4 : 1.2 * Math.exp(-(a - 0.15) * 4)));   // the burst
+          for (var j = 0; j < n; j++) {                                               // the pieces: thrown out, slowed by the air, pulled down
+            var an = j / n * TAU + hash(k * 3 + j) * 0.8, sp = (0.5 + hash(j * 1.3 + k) * 0.9) * sz;
+            var dx = L.x - Math.cos(an) * sp * dr, dy = L.y - (D + Math.sin(an) * sp * dr - 0.75 * a * a);
+            v = gauss(Math.sqrt(dx * dx + dy * dy), 0.5) * Math.exp(-a * (0.5 + hash(j * 7.7 + k) * 0.8)) * sm(0.05, 0.25, a) * end;
+            out = add(out, mul(mix(j % 2 ? alt : col, [1, 0.22, 0.04], cl(a / 2.6) * 0.8), v));   // reddening as they cool
+          }
+        }
+        return out;
+      },
+      st: function (t, S) { var len = 3.8 + (100 - S.often) / 100 * 4, c = t % len; return c < 1 ? '1 of 4 · Launch' : c < 1.15 ? '2 of 4 · Burst' : c < 3.5 ? '3 of 4 · Pieces drift down' : '4 of 4 · Dark, until the next one'; } },
+
+    { id: 'spin', n: 'Spin Cycle', g: 1, own: 1,
+      d: 'A lit arc on each ring spins up to full speed, coasts, slows to a stop, hangs for a beat, then spins up again the other way, like a washing machine drum.',
+      c: [R('top', 'Top speed', 50, 'gentle', 'fast'), R('arc', 'Arc length', 40, 'short', 'long'), O('tog', 'The fans run', [['near', 'Nearly together'], ['seq', 'One after another']])],
+      f: function (L, t, P, S) {
+        var c = t + 60 - L.f * (S.tog === 'seq' ? 0.7 : 0.12), k = Math.floor(c / 6), x = c - k * 6, w = TAU * (0.7 + S.top / 100 * 1.8), u, ph, sp, col = P.fan(L.f);
+        if (x < 1.5) { u = x / 1.5; ph = 1.5 * (u * u * u - u * u * u * u / 2); sp = u * u * (3 - 2 * u); }                 // spin up
+        else if (x < 3.5) { ph = x - 0.75; sp = 1; }                                                                       // full speed
+        else if (x < 5.5) { u = (x - 3.5) / 2; ph = 2.75 + 2 * (u - u * u * u + u * u * u * u / 2); sp = 1 - u * u * (3 - 2 * u); }   // slow down
+        else { ph = 3.75; sp = 0; }                                                                                        // a beat's rest
+        if (k % 2) ph = 3.75 - ph;                                                                                         // then the other way
+        if (!L.rim) return mul(col, 0.06 + 0.5 * sp);
+        var db = wrap((k % 2 ? -1 : 1) * (ph * w - L.a)), arc = (0.6 + S.arc / 100 * 2.4) * (0.08 + 0.92 * sp);
+        return add(mul(col, 0.04), mul(mix(col, WHITE, 0.25 * sp), Math.max(gauss(Math.min(db, TAU - db), 0.42), db < arc ? Math.pow(1 - db / arc, 1.2) : 0)));
+      },
+      st: function (t) { var x = (t + 60) % 6; return x < 1.5 ? '1 of 4 · Spinning up' : x < 3.5 ? '2 of 4 · Full speed' : x < 5.5 ? '3 of 4 · Slowing down' : '4 of 4 · A beat\'s rest, then the other way'; } },
+
+    { id: 'light', n: 'Lighthouse', g: 2, v1: 1,
+      d: 'One long soft beam turns slowly about the centre of the middle fan, like a lighthouse, sweeping across the top and bottom fans as it goes round.',
+      c: [SPEED, O('dir', 'Direction', [['cw', 'Clockwise'], ['ccw', 'Anticlockwise'], ['swing', 'Swings like a pendulum']]), R('width', 'Beam width', 45, 'narrow', 'wide')],
+      f: function (L, t, P, S) {
+        var sg = S.dir === 'ccw' ? 1 : -1, th = sg * t * 1.1, k = 1, w = 0.25 + S.width / 100 * 0.7;
+        if (S.dir === 'swing') { th = -Math.PI / 2 + Math.sin(t * 0.8) * 2.9; k = Math.cos(t * 0.8); sg = k < 0 ? -1 : 1; k = Math.abs(k); }
+        var ux = Math.cos(th), uy = Math.sin(th), v = gauss(L.y * ux - L.x * uy, w) * sm(-0.6, 0.5, L.x * ux + L.y * uy);
+        var glow = L.x * L.x + L.y * L.y > 0.25 ? Math.exp(-wrap(sg * (th - Math.atan2(L.y, L.x))) / 0.8) * 0.3 * k : 0;   // the afterglow behind the beam
+        return add(mul(P.c[0], 0.1), add(mul(mix(P.c[1], WHITE, 0.3), v * 1.2), mul(P.c[1], glow)));
+      } },
+
+    { id: 'hearth', n: 'Hearth', g: 2, v1: 1,
+      d: 'A fire burning up the front of the case: the bottom fan glows hot and steady, the middle fan flickers, and tongues of flame lick into the top fan.',
+      c: [R('height', 'Flame height', 55, 'low', 'high'), R('live', 'Liveliness', 50, 'calm', 'wild'), O('col', 'Colours', [['desk', 'A fire in the desk\'s colours'], ['fire', 'Classic fire']])],
+      f: function (L, t, P, S) {
+        var ht = 0.5 + S.height / 100 * 0.8, lv = 0.5 + S.live / 100 * 1.5;
+        var n = noise(L.x * 1.3 + 7, L.y * 0.9 - t * lv * 1.5, t * lv * 0.4), m = noise(L.x * 2.7, L.y * 2.3 - t * lv * 2.8, t * 0.9 + 5);
+        var q = cl(1.15 - L.h / ht + (n - 0.5) * (0.3 + 1.5 * L.h) + (m - 0.5) * 0.45);   // heat: steady low down, torn into tongues higher up
+        if (S.col === 'fire') return [cl(q * 2.6), cl(q * 2.6 - 0.9) * 0.85, cl(q * 2.6 - 1.9) * 0.6];
+        return q < 0.45 ? mul(P.c[0], q / 0.45) : q < 0.85 ? mix(P.c[0], P.c[1], (q - 0.45) / 0.4) : mix(P.c[1], WHITE, (q - 0.85) / 0.15 * 0.7);
+      } },
+
+    { id: 'ripple', n: 'Ripple', g: 2,
+      d: 'A ring of light swells out of the centre of a fan, crosses its rim and washes over the fans above and below, like a stone dropped in water; another follows a moment later.',
+      c: [SPEED, R('often', 'How often', 50, 'rarely', 'often'), O('from', 'Starts in', [['mid', 'The middle fan'], ['rand', 'A different fan each time'], ['bot', 'The bottom fan']])],
+      f: function (L, t, P, S) {
+        var per = 3.4 - S.often / 100 * 2.5, k0 = Math.floor(t / per), out = mul(P.c[0], 0.1), col = mix(P.c[1], P.hot, 0.3);
+        for (var k = k0; k > k0 - 4; k--) {
+          var a = t - k * per, f = S.from === 'mid' ? 1 : S.from === 'bot' ? 0 : Math.floor(hash(k * 1.37) * 3), dy = L.y - (f - 1) * D;
+          out = add(out, mul(col, gauss(Math.sqrt(L.x * L.x + dy * dy) - a * 1.9, 0.42) * Math.exp(-a * 0.45)));
+        }
+        return out;
+      } },
+
+    { id: 'meteor', n: 'Meteor Shower', g: 2, v1: 1,
+      d: 'Every few seconds a bright streak falls from the top fan to the bottom, leaving a sparkling tail that crumbles away; when it lands, the bottom fan gives a small splash of light.',
+      c: [SPEED, R('often', 'How often', 50, 'rarely', 'often'), O('dir', 'Direction', [['fall', 'Falling'], ['rise', 'Rising, like embers']])],
+      f: function (L, t, P, S) {
+        var per = 3.8 - S.often / 100 * 3, k0 = Math.floor(t / per), q = S.dir === 'rise' ? 1 - L.h : L.h, out = mul(P.c[0], 0.08);
+        for (var k = k0; k > k0 - 4; k--) {
+          var a = t - (k + hash(k * 1.9) * 0.4) * per; if (a < 0) continue;
+          var d = q - (1.1 - 1.2 * Math.pow(a / 1.1, 1.15)), side = gauss(L.x - (hash(k * 2.7 + 2) - 0.5) * 1.3, 0.8), v = gauss(d, 0.035) * 1.3 * side;
+          if (d > 0) v += Math.exp(-d / 0.24) * (hash(L.i * 5.3 + k * 11 + Math.floor(t * 16)) > 0.4 ? 0.7 : 0.18) * side * Math.exp(-Math.max(0, a - 1.1) * 3);   // the tail, crumbling
+          out = add(out, mul(mix(P.hot, mix(P.c[1], P.c[0], cl(d * 2.5)), cl(d * 9)), v));
+          if (a > 1.02 && q < 0.3) out = add(out, mul(mix(P.c[1], WHITE, 0.3), Math.exp(-(a - 1.02) * 3.5) * (1 - q / 0.3 * 0.7) * 0.9));                         // the splash
+        }
+        return out;
+      } },
+
+    { id: 'tides', n: 'Two Tides', g: 2,
+      d: 'The desk\'s first colour flows down from the top fan while the second rises from the bottom; they meet and blend in the middle fan, hold, then draw apart again.',
+      c: [SPEED, R('over', 'Overlap', 40, 'just touching', 'deep'), O('top', 'From the top comes', [['a', 'The first colour'], ['b', 'The second colour']])],
+      f: function (L, t, P, S) {
+        var reach = (0.15 + 0.85 * sm(0.12, 0.88, 0.5 - 0.5 * Math.cos(t * 0.55))) * (0.5 + S.over / 100 * 0.28), wob = (noise(L.x * 1.2 + 3, t * 0.5, L.f) - 0.5) * 0.12;
+        var up = sm(1 - reach - 0.07, 1 - reach + 0.07, L.h + wob), lo = 1 - sm(reach - 0.07, reach + 0.07, L.h - wob), A = P.c[S.top === 'a' ? 0 : 1], B = P.c[S.top === 'a' ? 1 : 0];
+        return add(mul(mix(A, B, 0.5), 0.05), add(mul(A, up * (1 - 0.35 * lo)), mul(B, lo * (1 - 0.35 * up))));
+      } },
+
+    { id: 'scan', n: 'Scanner', g: 2, v1: 1,
+      d: 'A soft bar of light glides up the whole stack and back down, slowing at each end, with a fading trail behind it.',
+      c: [SPEED, R('thick', 'Bar thickness', 35, 'thin', 'thick'), R('trail', 'Trail length', 50, 'short', 'long')],
+      f: function (L, t, P, S) {
+        var vel = Math.sin(t * 1.25), d = (0.5 - 0.47 * Math.cos(t * 1.25) - L.h) * (vel < 0 ? -1 : 1);                   // d > 0: this light is behind the bar
+        var v = gauss(d, 0.03 + S.thick / 100 * 0.09) + (d > 0 ? Math.exp(-d / (0.04 + S.trail / 100 * 0.4)) * 0.55 * Math.abs(vel) : 0);
+        return add(mul(P.c[0], 0.12), mul(mix(mix(P.c[0], WHITE, 0.5), P.c[1], sm(-0.4, 0.4, vel)), Math.min(v, 1.2)));
+      } },
+
+    { id: 'drift', n: 'Slow Drift', g: 2, v1: 1,
+      d: 'Soft clouds of the desk\'s colours wander slowly over all three fans, like a lava lamp; nothing ever jumps and it never visibly repeats.',
+      c: [SPEED, R('size', 'Cloud size', 55, 'small', 'large'), R('con', 'Contrast', 50, 'soft', 'strong')],
+      f: function (L, t, P, S) {
+        var z = 1.15 - S.size / 100 * 0.85, n = (noise(L.x * z, L.y * z + t * 0.07, t * 0.16) + 0.5 * noise(L.x * z * 2 + 9, L.y * z * 2, t * 0.23 + 4)) / 1.5;
+        return mul(P.at(cl(0.5 + (n - 0.5) * (1.5 + S.con / 100 * 5))), 0.3 + 0.7 * sm(0.25, 0.75, noise(L.x * z + 20, L.y * z + 3, t * 0.13 + 7)));
+      } },
+
+    { id: 'night', n: 'Night Sky', g: 2,
+      d: 'The fans glow very dimly in the desk\'s colour while single lights brighten and fade at their own pace like stars; now and then a shooting star crosses all three fans.',
+      c: [R('speed', 'Twinkle speed', 50, 'very slow', 'fast'), R('dens', 'Stars', 45, 'few', 'many'), O('shoot', 'Shooting stars', [['on', 'On'], ['off', 'Off']])],
+      f: function (L, t, P, S) {
+        var c = t / (2.5 + hash(L.i * 1.3) * 4) + hash(L.i * 3.7), x = fr(c), out = mul(P.c[0], 0.07), e, w = mix(P.hot, WHITE, 0.5);
+        if (hash(L.i * 13.1 + Math.floor(c) * 7.3) < 0.15 + S.dens / 100 * 0.7) {     // each star on its own clock: up fast, down slowly, reddening
+          e = x < 0.12 ? x / 0.12 : Math.pow(1 - (x - 0.12) / 0.88, 2.2);
+          out = add(out, [w[0] * e * 0.9, w[1] * Math.pow(e, 1.4) * 0.9, w[2] * e * e * 0.9]);
+        }
+        if (S.shoot === 'on') {
+          var k = Math.floor(t / 6), a = t - k * 6 - 1.5, sd = hash(k * 4.3) > 0.5 ? 1 : -1;
+          if (a > 0 && a < 2.2) {                                                     // a streak along a slanted line, top to bottom
+            var px = L.x + sd * 1.4, py = L.y - D - 1.2, d = a * 9 - (px * sd * 0.42 - py * 0.9075);
+            out = add(out, mul(WHITE, gauss(-px * 0.9075 - py * sd * 0.42, 0.6) * (d < 0 ? gauss(d, 0.35) : Math.exp(-d / 1.6)) * 0.9));
+          }
+        }
+        return out;
+      } },
+
+    { id: 'storm', n: 'Storm', g: 2,
+      d: 'The fans sit dark blue-grey; without warning one fan flashes white, flickers twice, and the flash jumps to a neighbouring fan before dying away.',
+      c: [R('often', 'How often', 50, 'rarely', 'often'), R('bright', 'Flash brightness', 70, 'soft', 'hard')],
+      f: function (L, t, P, S) {
+        var per = 6.5 - S.often / 100 * 5, k = Math.floor(t / per), a = t - (k + hash(k * 1.7) * 0.5) * per, out = mul(mix(P.c[0], [0.3, 0.36, 0.5], 0.6), 0.1), v = 0;
+        if (a > 0) {
+          var f0 = Math.floor(hash(k * 2.3) * 3), f1 = f0 !== 1 ? 1 : hash(k * 4.1) > 0.5 ? 2 : 0;
+          if (L.f === f0) v = Math.exp(-a * 14) + (a > 0.13 ? 0.7 * Math.exp(-(a - 0.13) * 18) : 0) + (a > 0.22 ? 0.5 * Math.exp(-(a - 0.22) * 18) : 0);
+          else if (L.f === f1 && a > 0.3) v = 0.85 * Math.exp(-(a - 0.3) * 9);
+          v *= (0.7 + 0.3 * hash(L.i * 2.9 + k)) * (0.5 + S.bright / 100 * 0.9);
+        }
+        return add(out, mul([0.86, 0.92, 1], v));
+      } },
+
+    { id: 'gears', n: 'Gears', g: 3, v1: 1, own: 1,
+      d: 'Each fan carries bright comets on its ring; the top and bottom fans turn one way and the middle fan the other, in step, like three meshed gears.',
+      c: [SPEED, O('n', 'Comets per ring', [['2', 'Two'], ['1', 'One'], ['3', 'Three']]), R('tail', 'Tail length', 50, 'short', 'long')],
+      f: function (L, t, P, S) {
+        var col = P.fan(L.f); if (!L.rim) return mul(P.c[1], 0.3);
+        var n = +S.n, sec = TAU / n, sg = L.f === 1 ? -1 : 1, w = wrap(sg * (sg * t * 2.2 + (L.f === 1 ? sec / 2 : 0) - L.a)), db = w % sec, tl = 0.35 + S.tail / 100 * (sec - 0.7);
+        if (n > 1 && Math.floor(((w + 0.6) % TAU) / sec) % 2) col = P.c[1];
+        return add(mul(col, 0.05), mul(col, Math.max(gauss(Math.min(db, sec - db), 0.4), db < tl ? Math.pow(1 - db / tl, 1.5) * 0.9 : 0)));
+      } },
+
+    { id: 'heart', n: 'Double Beat', g: 3, own: 1,
+      d: 'The four centre lights of each fan thump twice like a heartbeat, and each thump spreads to the rim a moment later and dimmer; the beat travels from the bottom fan to the top.',
+      c: [R('bpm', 'Beats a minute', 40, '', '', function (v) { return Math.round(40 + v * 0.8); }), R('delay', 'Delay from fan to fan', 45, 'none', 'long')],
+      f: function (L, t, P, S) {
+        var per = 60 / (40 + S.bpm * 0.8), x = fr((t - L.f * S.delay / 100 * 0.3 - (L.rim ? 0.07 : 0)) / per + 50) * per, col = P.fan(L.f), dec = L.rim ? 0.16 : 0.1;
+        function th(a) { return a < 0 ? 0 : a < 0.05 ? a / 0.05 : Math.exp(-(a - 0.05) / dec); }
+        var v = Math.max(th(x), 0.75 * th(x - Math.min(0.3, per * 0.32)));
+        return L.rim ? mul(col, 0.06 + 0.55 * v) : mul(mix(col, WHITE, 0.35 * v), 0.08 + 1.1 * v);
+      } },
+
+    { id: 'thermo', n: 'Thermometer', g: 4,
+      d: 'The stack fills with light from the bottom as the processor gets hotter and empties as it cools; the colour shifts from the desk\'s cool colour to its hot colour, and the top edge shimmers a little.',
+      c: [R('temp', 'Pretend processor temperature', 50, '', '', function (v) { return Math.round(35 + v * 0.6) + ' °C'; }), O('col', 'Colours', [['desk', 'The desk\'s two colours'], ['heat', 'Blue to red']])],
+      pre: function (t, P, S) { var g = cl((S.temp * 0.6 - 5) / 45); this.lv = this.lv === undefined ? g : this.lv + (g - this.lv) * 0.06; },   // 40 °C empty, 85 °C full
+      f: function (L, t, P, S) {
+        var lv = this.lv, edge = lv + (noise(L.x * 2, t * 1.6, 3) - 0.5) * 0.05, ht = S.col === 'heat', col = mix(ht ? [0.1, 0.45, 1] : P.c[0], ht ? [1, 0.16, 0.05] : P.c[1], lv);
+        return add(mul(col, 0.05 + 0.95 * (1 - sm(edge - 0.03, edge + 0.03, L.h))), mul(mix(col, WHITE, 0.5), lv > 0.02 ? gauss(L.h - edge, 0.035) * 0.5 : 0));
+      } }
+  ];
+  var FXBY = {}, SET = {};
+  FX.forEach(function (f) { FXBY[f.id] = f; var S = SET[f.id] = {}; f.c.forEach(function (c) { S[c.k] = c.d; }); });
+
+  // ---------- drawing
+  var big = $('big'), small = $('small'), geoB = null, geoS = null, bufA = [], bufS = [];
+  function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function drawBg(c, w, h, g) {                                                       // the dark case front and three unlit fans, drawn once
+    var R = g.R, cx = g.cx, f, b, an, y, gr = c.createLinearGradient(0, 0, w, 0), q = 1.16 * R;
+    gr.addColorStop(0, '#06090e'); gr.addColorStop(0.5, '#0c1119'); gr.addColorStop(1, '#06090e'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+    for (f = 0; f < 3; f++) {
+      y = g.cy - (f - 1) * D * R;
+      rr(c, cx - q, y - q, 2 * q, 2 * q, 0.2 * R); c.fillStyle = '#0a0e15'; c.fill(); c.strokeStyle = '#1b2433'; c.lineWidth = Math.max(1, R * 0.02); c.stroke();
+      c.beginPath(); c.arc(cx, y, 1.12 * R, 0, TAU); c.fillStyle = '#04060a'; c.fill();
+      c.strokeStyle = '#0b1019'; c.lineWidth = R * 0.24; c.lineCap = 'round';
+      for (b = 0; b < 7; b++) { an = b * TAU / 7 + f; c.beginPath(); c.moveTo(cx + Math.cos(an) * 0.3 * R, y + Math.sin(an) * 0.3 * R); c.quadraticCurveTo(cx + Math.cos(an + 0.5) * 0.7 * R, y + Math.sin(an + 0.5) * 0.7 * R, cx + Math.cos(an + 0.95) * 0.86 * R, y + Math.sin(an + 0.95) * 0.86 * R); c.stroke(); }
+      c.lineCap = 'butt'; c.strokeStyle = '#121925';
+      c.lineWidth = R * 0.2; c.beginPath(); c.arc(cx, y, R, 0, TAU); c.stroke();     // the frosted rim ring
+      c.lineWidth = R * 0.15; c.beginPath(); c.arc(cx, y, 0.34 * R, 0, TAU); c.stroke();   // the frosted centre ring
+      c.fillStyle = '#0a0e15'; c.beginPath(); c.arc(cx, y, 0.2 * R, 0, TAU); c.fill();
+      c.fillStyle = '#192230';
+      for (b = 0; b < 4; b++) { c.beginPath(); c.arc(cx + (b % 2 ? 1 : -1) * 0.99 * R, y + (b < 2 ? 1 : -1) * 0.99 * R, R * 0.05, 0, TAU); c.fill(); }
+    }
+  }
+  function layout() {
+    var d = Math.min(window.devicePixelRatio || 1, 2), r = big.getBoundingClientRect(), w = Math.round(r.width * d), h = Math.round(r.height * d), bg;
+    if (w && h && (!geoB || big.width !== w || big.height !== h)) {
+      big.width = w; big.height = h; bg = document.createElement('canvas'); bg.width = w; bg.height = h;
+      geoB = { cx: w / 2, cy: h / 2, R: Math.min(w / 2.9, h / (HT + 0.75)), D: D, blob: 0.5, bg: bg };
+      drawBg(bg.getContext('2d'), w, h, geoB);
+    }
+    r = small.getBoundingClientRect(); w = Math.round(r.width * d); h = Math.round(r.height * d);
+    if (w && h && (!geoS || small.width !== w || small.height !== h)) {
+      small.width = w; small.height = h;
+      geoS = { cx: w / 2, cy: h / 2, R: h * 25 / 240, D: 76 / 25, blob: 0.6 };        // the picture's fans: 25 units radius, 76 apart
+    }
+  }
+  function tone(v) { return Math.round(255 * Math.pow(cl(v), 0.8)); }                  // the brightness curve: keeps dim trails visible
+  function css(c, raw) { return raw ? 'rgb(' + Math.round(255 * cl(c[0])) + ',' + Math.round(255 * cl(c[1])) + ',' + Math.round(255 * cl(c[2])) + ')' : 'rgb(' + tone(c[0]) + ',' + tone(c[1]) + ',' + tone(c[2]) + ')'; }
+  function paint(cv, g, buf) {
+    var c = cv.getContext('2d'), i, L, q, r, gg, b, m, e, x, y, rad, col, gr;
+    c.globalCompositeOperation = 'source-over';
+    if (g.bg) c.drawImage(g.bg, 0, 0); else c.clearRect(0, 0, cv.width, cv.height);
+    c.globalCompositeOperation = 'lighter';                                           // light adds up where glows overlap
+    for (i = 0; i < 48; i++) {
+      L = LIGHTS[i]; q = buf[i]; r = q[0]; gg = q[1]; b = q[2]; m = Math.max(r, gg, b);
+      if (!(m > 0.012)) continue;
+      if (m > 1) { e = (m - 1) * 0.55; r += e; gg += e; b += e; }
+      x = g.cx + L.x * g.R; y = g.cy - ((L.f - 1) * g.D + L.ly) * g.R; rad = g.R * (L.rim ? g.blob : g.blob * 0.8); col = tone(r) + ',' + tone(gg) + ',' + tone(b);
+      gr = c.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, 'rgba(' + col + ',.96)'); gr.addColorStop(0.17, 'rgba(' + col + ',.7)'); gr.addColorStop(0.45, 'rgba(' + col + ',.26)'); gr.addColorStop(1, 'rgba(' + col + ',0)');
+      c.fillStyle = gr; c.fillRect(x - rad, y - rad, 2 * rad, 2 * rad);
+    }
+  }
+
+  // ---------- the loop
+  var last = 0, next = 0, lastTint = 0, lastLay = 0, lastStage = null, parts = document.querySelectorAll('.dk');
+  var see = { big: true, small: true }, DARK = [0.05, 0.07, 0.1], GREY = [0.17, 0.2, 0.26];
+  if (window.IntersectionObserver) (function () {                                     // a picture that is scrolled out of sight is not drawn
+    var io = new window.IntersectionObserver(function (es) { for (var i = 0; i < es.length; i++) see[es[i].target.id] = es[i].isIntersecting; });
+    io.observe(big); io.observe(small);
+  })();
+  function mode() { return s.busy ? 'busy' : !s.sw ? 'own' : s.icue ? 'stored' : 'drive'; }
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (!last) last = ts;
+    if (s.slow) { if (ts < next) return; next = ts - next > 80 ? ts + 40 : next + 40; }   // 25 pictures a second
+    var dt = Math.min(0.1, (ts - last) / 1000), fx = FXBY[s.fx], S = SET[fx.id], m = mode(), i, e, c, txt, vb, vs;
+    last = ts; now += dt; T += dt * (S.speed === undefined ? 1 : Math.pow(6, (S.speed - 50) / 50));
+    if (ts - lastLay > 600) { lastLay = ts; layout(); }
+    vb = see.big && geoB; vs = see.small && geoS;
+    turnPal();
+    if (fx.pre) fx.pre(T, pal, S);
+    if (vb || (vs && m === 'drive')) for (i = 0; i < 48; i++) bufA[i] = fx.f(LIGHTS[i], T, pal, S);
+    if (vs) for (i = 0; i < 48; i++) bufS[i] = m === 'drive' ? bufA[i] : m === 'own' ? rainbow(LIGHTS[i]) : m === 'stored' ? stored(LIGHTS[i], pal) : [0, 0, 0];
+    if (vb) paint(big, geoB, bufA);
+    if (vs) paint(small, geoS, bufS);
+    if (fx.st) { txt = fx.st(T, S); if (txt !== lastStage) { lastStage = txt; $('stage').textContent = txt; } }
+    if (see.small && ts - lastTint > 90) {                                            // the other parts in the picture follow the pretend desk; with iCUE running all lighting stops
+      lastTint = ts;
+      for (i = 0; i < parts.length; i++) {
+        e = parts[i]; c = s.busy ? DARK : s.icue ? (e.hasAttribute('data-hub') ? GREY : DARK) : deskCol(+e.getAttribute('data-p'), pal.base, pal);
+        e.setAttribute(e.getAttribute('data-a'), css(c));
+      }
+    }
+  }
+
+  // ---------- the page's controls
+  function ctlHtml() {
+    var fx = FXBY[s.fx], S = SET[fx.id], h = '';
+    fx.c.forEach(function (c) {
+      h += '<div class="ctl"><span>' + c.l + '</span>';
+      if (c.o) { h += '<span class="seg">'; c.o.forEach(function (o) { h += '<button class="btn' + (S[c.k] === o[0] ? ' on' : '') + '" data-k="' + c.k + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }); h += '</span>'; }
+      else h += '<span class="rg">' + (c.a ? '<em>' + c.a + '</em>' : '') + '<input type="range" min="0" max="100" value="' + S[c.k] + '" data-k="' + c.k + '" aria-label="' + c.l + '">' + (c.b ? '<em>' + c.b + '</em>' : '') + (c.fmt ? '<b data-o="' + c.k + '">' + c.fmt(S[c.k]) + '</b>' : '') + '</span>';
+      h += '</div>';
+    });
+    return h || '<div class="mute">No settings of its own: it uses the desk\'s effect, colours and speed.</div>';
+  }
+  function showCtl() { var h = ctlHtml(); $('ctlA').innerHTML = h; $('ctlB').innerHTML = h; }
+  function onCtl(ev) {
+    var el = ev.target, k = el.getAttribute ? el.getAttribute('data-k') : null, fx = FXBY[s.fx], S = SET[fx.id], a, i;
+    if (!k) return;
+    if (el.type === 'range') {
+      if (ev.type !== 'input') return;
+      S[k] = +el.value;
+      a = document.querySelectorAll('input[data-k="' + k + '"]'); for (i = 0; i < a.length; i++) if (a[i] !== el) a[i].value = S[k];
+      fx.c.forEach(function (c) { if (c.k === k && c.fmt) { a = document.querySelectorAll('[data-o="' + k + '"]'); for (i = 0; i < a.length; i++) a[i].textContent = c.fmt(S[k]); } });
+    } else if (ev.type === 'click') { S[k] = el.getAttribute('data-v'); if (fx.st) T = 0; showCtl(); }
+  }
+  function pick(id) { if (!FXBY[id]) return; s.fx = id; T = 0; lastStage = null; showCtl(); ui(); }
+  function setBtns(attr, value) {
+    var b = document.querySelectorAll('[' + attr + ']');
+    for (var i = 0; i < b.length; i++) b[i].classList.toggle('on', b[i].getAttribute(attr) === value);
+  }
+  function wire(attr, apply) {
+    var b = document.querySelectorAll('[' + attr + ']');
+    for (var i = 0; i < b.length; i++) b[i].onclick = function () { apply(this.getAttribute(attr)); ui(); };
+  }
+  function mark(kind) { return '<i class="mk ' + kind + '">' + (kind === 'ok' ? '✓' : kind === 'no' ? '✕' : '!') + '</i>'; }
+  function line(kind, text, how) { return '<div class="line">' + mark(kind) + '<span>' + text + '</span></div>' + (how ? '<div class="how">' + how + '</div>' : ''); }
+  function ask(title, body, yes, then) { $('dlgT').textContent = title; $('dlgB').innerHTML = body; $('dlgYes').textContent = yes; onYes = then; $('veil').hidden = false; }
+  function flip(on) {                                                                 // OpenRGB restarts: everything is dark for a moment
+    if (s.busy || s.sw === on) return;
+    s.err = ''; s.busy = true; s.sw = on; ui();
+    setTimeout(function () { s.busy = false; if (on) { T = 0; lastStage = null; } ui(); }, 1600);
+  }
+
+  function ui() {
+    var fx = FXBY[s.fx], m = mode(), drive = m === 'drive', letgo = m === 'stored', h = '', i, plain, t;
+    // ---- part 1
+    setBtns('data-fx', s.fx); setBtns('data-pal', s.pal); setBtns('data-desk', s.desk); setBtns('data-sw', s.sw ? '1' : '0'); setBtns('data-st', s.stored);   // data-st: the two round marks in part 3
+    $('fxSel').value = s.fx;
+    $('fxName').textContent = fx.n; $('fxScope').textContent = G[fx.g] + (fx.v1 ? ' · in the first version' : ' · later, not in the first version');
+    $('fxDesc').textContent = fx.d; $('fxDescB').textContent = fx.d;
+    $('stageBox').style.visibility = fx.st ? 'visible' : 'hidden';
+    $('chkSlow').classList.toggle('on', s.slow); $('chkSlow').querySelector('i').textContent = s.slow ? '✓' : '';
+    // ---- part 2: the Lighting page
+    $('statusLine').textContent = s.icue ? 'iCUE is running. Quit it from its tray icon before turning on DeadWare lighting.' :   // as today: iCUE stops all lighting
+      (!s.sw ? '7 devices through OpenRGB · the Corsair hub is driven by DeadWare' :
+      '6 devices through OpenRGB · the Corsair hub and the front fans are driven by DeadWare') + ' · ' + DESKN[s.desk] + (s.desk === 'static' ? ' is on' : ' is running');
+    $('pageReason').hidden = !s.icue;
+    $('pageReason').textContent = s.sw ? 'DeadWare has let go of the Corsair hub and the front fans because iCUE is running. The fans show the box\'s own effect, unless iCUE lights them itself. DeadWare takes them again once iCUE has quit.' :
+      'DeadWare has let go of the Corsair hub because iCUE is running. The hub shows its own built-in effect until iCUE has quit.';
+    $('hubCap').textContent = 'radiator fans 1–3 · Corsair iCUE LINK hub' + (s.icue ? ' · own effect' : '');
+    $('pumpCap').toggleAttribute('hidden', !s.icue);
+    t = drive ? 'Now works on the front fans, as on every other device.' : !s.sw ? 'As today: does not reach the front fans.' : 'Not while DeadWare is not lighting the fans.';
+    ['bri', 'cc'].forEach(function (k) { $(k + 'Sec').classList.toggle('dim', !drive); $(k + 'New').hidden = !drive; $(k + 'Note').textContent = t; });
+    $('storedBox').classList.toggle('off', !s.sw);
+    $('ffCap').textContent = s.busy ? 'switching…' : drive ? fx.n : 'own effect';
+    $('cardSub').textContent = 'Corsair Lighting Node Pro · ' + (s.busy ? 'switching…' : drive ? 'driven by DeadWare' : letgo ? 'on its own · DeadWare is not lighting it' : 'lit through OpenRGB');
+    $('ownNote').hidden = s.sw;
+    $('ownNote').innerHTML = 'This device runs its own effect, <b>Rainbow Wave</b>. DeadWare\'s colours, brightness and colour correction don\'t reach it while it does.<br><br>' +
+      'To choose an effect here, switch on "DeadWare drives the front fans" in Settings → Lighting. <span class="new" style="margin-left:0">NEW</span>';
+    $('cardOn').classList.toggle('off', !drive);
+    $('playB').hidden = s.fx !== 'first';
+    plain = fx.own && !(s.fx === 'follow' && (s.desk === 'wave' || s.desk === 'spectrum'));
+    for (i = 2; i >= 0; i--) h += '<div class="zone"><span><i class="sw" style="background:' + css(plain && s.own[i] ? OWN[i] : pal.base, 1) + '"></i>' + NAMES[i] + '</span>' +
+      '<button class="btn" data-own="' + i + '">' + (s.own[i] ? 'own colour' : 'shared colour') + '</button></div>';
+    $('zones').innerHTML = h; $('zones').classList.toggle('off', !plain);
+    $('zoneNote').textContent = plain ? 'Click a fan to give it a colour of its own, or to put it back on the shared one.' :
+      s.fx === 'follow' ? 'The desk\'s ' + DESKN[s.desk] + ' colours everything itself. Own colours show with Static and Breathing.' :
+      'This effect paints all three fans as one picture, so it uses the desk\'s colours.';
+    // ---- part 3: Settings
+    $('swFan').classList.toggle('on', s.sw);
+    $('fanState').textContent = s.busy ? 'Switching… the lights blink once.' : !s.sw ? (s.icue ? 'Off. All lighting is stopped while iCUE runs, as today.' : 'Off. The fans are lit through OpenRGB and run their box\'s own Rainbow Wave, as they do today.') :
+      letgo ? 'On, but DeadWare has let go for now.' : 'On. DeadWare is driving the front fans. Effect: ' + fx.n + '.';
+    $('fanErr').hidden = !s.err; $('fanErr').textContent = s.err;
+    $('fanLetGo').hidden = !letgo;
+    $('fanLetGo').textContent = 'DeadWare has let go of the front fans because iCUE is running. The fans show the box\'s own effect, unless iCUE lights them itself. DeadWare takes them again once iCUE has quit.';
+    $('icueLines').innerHTML =
+      (s.icue ? line('no', 'iCUE is running.', 'Quit it from its icon by the clock: right-click the icon and choose Quit.') : line('ok', 'iCUE is not running.')) +
+      line('ok', 'The Corsair service is not running and does not start with Windows.') +
+      line('wa', 'iCUE starts when you sign in.', 'Open Task Manager (Ctrl + Shift + Esc), choose Startup apps, find Corsair iCUE5 Software and choose Disable.');
+  }
+
+  // ---------- wiring
+  (function () {
+    var h = '', o = '';
+    G.forEach(function (g, gi) {
+      h += '<div class="grp">' + g + '</div><div class="fxs">'; o += '<optgroup label="' + g + '">';
+      FX.forEach(function (f) { if (f.g !== gi) return; h += '<button class="btn" data-fx="' + f.id + '">' + f.n + (f.v1 ? '' : '<small>later</small>') + '</button>'; o += '<option value="' + f.id + '">' + f.n + (f.v1 ? '' : ' (later)') + '</option>'; });
+      h += '</div>'; o += '</optgroup>';
+    });
+    $('fxList').innerHTML = h; $('fxSel').innerHTML = o;
+  })();
+  $('fxList').onclick = function (ev) { var b = ev.target.closest ? ev.target.closest('[data-fx]') : null; if (b) pick(b.getAttribute('data-fx')); };
+  $('fxSel').onchange = function () { pick(this.value); };
+  ['ctlA', 'ctlB'].forEach(function (id) { $(id).addEventListener('input', onCtl); $(id).addEventListener('click', onCtl); });
+  $('zones').onclick = function (ev) { var k = ev.target.getAttribute('data-own'); if (k === null) return; s.own[+k] = s.own[+k] ? 0 : 1; ui(); };
+  wire('data-pal', function (v) { s.pal = v; makePal(); });
+  wire('data-desk', function (v) { s.desk = v; });
+  wire('data-sw', function (v) { flip(v === '1'); });
+  wire('data-st', function (v) { s.stored = v; });
+  $('replay').onclick = $('playB').onclick = function () { T = 0; lastStage = null; };
+  $('chkSlow').onclick = function () { s.slow = !s.slow; next = 0; ui(); };
+  $('tryIcue').onclick = function () {
+    s.icue = !s.icue; s.err = ''; this.textContent = s.icue ? 'Quit iCUE (pretend)' : 'Start iCUE (pretend)'; this.classList.toggle('on', s.icue); ui();
+  };
+  $('swFan').onclick = function () {
+    if (s.busy) return;
+    if (s.sw) { flip(false); return; }
+    if (s.icue) { s.err = 'DeadWare can\'t take the front fans yet: iCUE is running. See below for what to do, then try again.'; ui(); return; }
+    ask('Let DeadWare drive the front fans?',
+      '<p>OpenRGB restarts without the fans\' box, so all lights blink once: they go dark for some seconds and come back. DeadWare then lights the three fans itself.</p>' +
+      '<p>The box only lights the fans. It cannot change their speed, so nothing about cooling changes and there is nothing to check afterwards.</p>' +
+      '<p class="mute">You can switch back at any time. The fans then go back to OpenRGB.</p>',
+      'Drive the front fans', function () { flip(true); });
+  };
+  $('dlgNo').onclick = function () { $('veil').hidden = true; };
+  $('dlgYes').onclick = function () { $('veil').hidden = true; if (onYes) onYes(); };
+  window.addEventListener('resize', layout);
+
+  makePal(); showCtl(); ui(); layout();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
