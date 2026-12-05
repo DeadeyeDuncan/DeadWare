@@ -15,7 +15,9 @@ public sealed record DeviceView(string Key,string Name,int Type,PaintKind Kind,s
     // Lighting 4: the mouse's connection, battery and sleep time, for a device that is the Aerox 9 mouse.
     MouseView? Mouse=null,
     // Lighting 5: how the Corsair hub is lit, one of HubRoutes; null for any other device.
-    string? Hub=null);
+    string? Hub=null,
+    // Lighting 6: how the front fans' box is lit, one of FanRoutes; null for any other device.
+    string? Fans=null);
 // Connection is one of MouseConnections. Battery is a percentage and Charging whether it is charging, null while unknown; Stale: the reading is old.
 // SleepMinutes is the mouse's own sleep time when known; SleepSent: the host has sent the chosen one.
 public sealed record MouseView(string Connection,int? Battery,bool? Charging,bool Stale,int? SleepMinutes,bool SleepSent);
@@ -28,7 +30,9 @@ public sealed record HostState(HostStatus Status,string Message,bool Elevated,IR
     // Lighting 4: why the lights are off beyond the saved switch (LightsOff.Idle, Locked or Waking), and plain-words problems with the shortcut and with everyday rules.
     string? LightsOffReason=null,string? ShortcutProblem=null,string? EverydayProblem=null,
     // Lighting 5: the Corsair hub, null from a host that does not know it.
-    HubView? Hub=null);
+    HubView? Hub=null,
+    // Lighting 6: the front fans, null from a host that does not know them.
+    FanView? Fans=null);
 [JsonPolymorphic(TypeDiscriminatorPropertyName="type")]
 [JsonDerivedType(typeof(GetStateRequest),"getState")]
 [JsonDerivedType(typeof(SetLightsOnRequest),"setLightsOn")]
@@ -57,6 +61,11 @@ public sealed record HostState(HostStatus Status,string Message,bool Elevated,IR
 [JsonDerivedType(typeof(ReadHubRequest),"readHub")]
 [JsonDerivedType(typeof(SetHubModeRequest),"setHubMode")]
 [JsonDerivedType(typeof(HubReadingsEvent),"hubReadings")]
+[JsonDerivedType(typeof(SetFanModeRequest),"setFanMode")]
+[JsonDerivedType(typeof(SetFanEffectRequest),"setFanEffect")]
+[JsonDerivedType(typeof(SetFanColorRequest),"setFanColor")]
+[JsonDerivedType(typeof(SetFanStoredRequest),"setFanStored")]
+[JsonDerivedType(typeof(PlayFansRequest),"playFans")]
 public abstract record HostMessage
 {
     [JsonRequired] public int Version { get; init; } = DeviceHostProtocol.Version;
@@ -71,6 +80,13 @@ public sealed record ReadHubRequest : HostMessage;
 // Shown: the reading the take-over dialog showed (null: it showed the no-reading form). The helper compares the check against exactly this.
 public sealed record SetHubModeRequest(string Mode,HubReading? Shown=null) : HostMessage;
 public sealed record HubReadingsEvent(HubReadings Readings) : HostMessage;
+// Lighting 6. Mode: "openrgb" or "driven". Settings: the chosen effect's values by key (null: its defaults).
+// Fan: 0 bottom, 1 middle, 2 top; a null Color puts that fan back on the shared colour. Choice: what the box shows when DeadWare has let go.
+public sealed record SetFanModeRequest(string Mode) : HostMessage;
+public sealed record SetFanEffectRequest(string Effect,Dictionary<string,string>? Settings) : HostMessage;
+public sealed record SetFanColorRequest(int Fan,string? Color) : HostMessage;
+public sealed record SetFanStoredRequest(string Choice) : HostMessage;
+public sealed record PlayFansRequest : HostMessage;
 public sealed record SetBrightnessRequest(int Percent) : HostMessage;
 public sealed record SetAllColorsRequest(string Color) : HostMessage;
 public sealed record SetZoneColorRequest(string ZoneKey,string? Color) : HostMessage;
@@ -107,6 +123,7 @@ public static class HostReplyCodes
         LookName="look name",LookTaken="look taken",NoLook="no look",NoRoom="no room";
     public const string BadEveryday="bad everyday",BadSleep="bad sleep time",ShortcutSlow="shortcut slow";
     public const string HubBusy="hub busy",HubStale="hub stale",BadHubMode="bad hub mode";
+    public const string BadFanMode="bad fan mode",BadFanEffect="bad fan effect",BadFanColor="bad fan color",BadFanStored="bad fan stored",FansNotPlaying="fans not playing";
     public static string Explain(string why)=>why switch
     {
         Starting=>"The lighting helper is still starting. Try again in a moment.",
@@ -132,6 +149,11 @@ public static class HostReplyCodes
         HubBusy=>"DeadWare is still switching. Try again in a moment.",
         HubStale=>"That reading was more than two minutes old. Click the switch again.",
         BadHubMode=>"That hub mode isn't one DeadWare knows.",
+        BadFanMode=>"That front fans mode isn't one DeadWare knows.",
+        BadFanEffect=>"That effect or setting isn't one DeadWare knows.",
+        BadFanColor=>"That fan or colour isn't one DeadWare knows.",
+        BadFanStored=>"That choice isn't one DeadWare knows.",
+        FansNotPlaying=>"First Light plays only while DeadWare drives the front fans with First Light chosen.",
         _=>why,
     };
 }

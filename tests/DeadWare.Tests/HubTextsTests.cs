@@ -282,6 +282,27 @@ public class HubTextsTests
         Assert.Equal("7 devices through OpenRGB · the Corsair hub is driven by DeadWare · lights off",HubTexts.Running(State(8,"driven",new HubView("driving"),lightsOn:false)));
         Assert.Equal("1 device through OpenRGB · Static is on",HubTexts.Running(State(1,null,null,"Static")));
     }
+    // The hub and the fans each take one view of their own, as the helper lists them; the rest are plain.
+    static HostState FanState(string? hubRoute,HubView? hub,string? fansRoute,FanView? fans)
+    {
+        var devices=Enumerable.Range(0,8).Select(i=>new DeviceView("d"+i,"D",1,PaintKind.Direct,null,null,false,[],Hub:i==0?hubRoute:null,Fans:i==1?fansRoute:null)).ToList();
+        var settings=new LightingSettings{LightsOn=true};
+        settings.Effect.Kind="Wave";
+        return new HostState(HostStatus.Running,"",false,[],devices,settings,Hub:hub,Fans:fans);
+    }
+    [Theory]
+    [InlineData("driven","driving","driven","driving","6 devices through OpenRGB · the Corsair hub and the front fans are driven by DeadWare · Wave is running")]
+    [InlineData("openrgb","off","driven","driving","7 devices through OpenRGB · the front fans are driven by DeadWare · Wave is running")]
+    [InlineData("own","letGo","own","letGo","6 devices through OpenRGB · the Corsair hub and the front fans are on their own · Wave is running")]
+    [InlineData("own","gaveBack","own","letGo","6 devices through OpenRGB · the Corsair hub and the front fans are on their own · Wave is running")]
+    [InlineData("driven","driving","own","letGo","6 devices through OpenRGB · the Corsair hub is driven by DeadWare · the front fans are on their own · Wave is running")]
+    [InlineData("own","letGo","driven","driving","6 devices through OpenRGB · the Corsair hub is on its own · the front fans are driven by DeadWare · Wave is running")]
+    [InlineData("driven","driving","openrgb","off","7 devices through OpenRGB · the Corsair hub is driven by DeadWare · Wave is running")]
+    [InlineData("openrgb","off","openrgb","off","8 devices through OpenRGB · Wave is running")]
+    public void The_status_line_counts_the_fans(string hubRoute,string hubState,string fansRoute,string fansState,string expected)
+        =>Assert.Equal(expected,HubTexts.Running(FanState(hubRoute,new HubView(hubState),fansRoute,new FanView(fansState))));
+    [Fact] public void The_status_line_with_no_hub_or_fans_view_is_as_before()
+        =>Assert.Equal("8 devices through OpenRGB · Wave is running",HubTexts.Running(FanState(null,null,null,null)));
     [Fact] public void A_mouse_not_on_its_cable_is_not_counted()
     {
         var s=State(2,null,null);

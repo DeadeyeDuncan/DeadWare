@@ -14,7 +14,7 @@ public sealed record DeadLightFacts(bool Running,DeadLightTask? Task,string? Tas
 
 public static class ICueLines
 {
-    public const string Heading="iCUE",Lead="iCUE and DeadWare can't both drive the hub. iCUE stays installed; these three things only need to be off. DeadWare shows them and never changes them for you.",NotInstalled="iCUE is not installed on this PC.";
+    public const string Heading="iCUE",Lead="iCUE and DeadWare can't both drive the hub or the front fans. iCUE stays installed; these three things only need to be off. DeadWare shows them and never changes them for you.",NotInstalled="iCUE is not installed on this PC.";
     // Exactly the services whose programs the helper's scan blocks on.
     public static readonly string[] Services=["CorsairService","CorsairDeviceControlService","CorsairDeviceListerService"];
     const string ServicesMsc="Press Win + R, type services.msc and press Enter. Find ";

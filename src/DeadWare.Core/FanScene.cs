@@ -83,8 +83,6 @@ public sealed record FanScene(string Effect,IReadOnlyDictionary<string,string> S
     Rgb Shared,IReadOnlyList<Rgb?> Own,DeskPoint? Point,DeviceTuning? Tuning,int PageBrightness,bool Dark,FanStore Store,FanMap Map,long Origin);
 public static class FanScenes
 {
-    // The device's key; Task 4 replaces it with FanIdentity.Key.
-    const string Key="nodepro";
     public static FanScene Build(LightingSettings shown,LightingDevice? fans,FanMap map,long origin)
     {
         var f=shown.Fans;
@@ -99,8 +97,8 @@ public static class FanScenes
         else shared=Rgb.TryParse(shown.DefaultColor,out var def)?def:new Rgb(0x46,0x82,0xB4);
         var own=new List<Rgb?>();
         for(var i=0;i<3;i++) own.Add(f.OwnColors is{} oc&&i<oc.Count&&Rgb.TryParse(oc[i],out var o)?o:null);
-        DeskPoint? point=!shown.Layout.Unplaced.Contains(Key)&&shown.Layout.Zones.TryGetValue(LightingKeys.Zone(Key,0),out var pt)?pt:null;
-        var tuning=DeviceTunings.Of(shown,Key) is{} t?DeviceTunings.Clone(new(){[Key]=t})[Key]:null;
+        DeskPoint? point=!shown.Layout.Unplaced.Contains(FanIdentity.Key)&&shown.Layout.Zones.TryGetValue(LightingKeys.Zone(FanIdentity.Key,0),out var pt)?pt:null;
+        var tuning=DeviceTunings.Of(shown,FanIdentity.Key) is{} t?DeviceTunings.Clone(new(){[FanIdentity.Key]=t})[FanIdentity.Key]:null;
         var dark=!shown.LightsOn;
         return new(effect,FanEffectCatalogue.Filled(effect,saved),kind,LightingEffects.ParamsFor(eff,kind),wave,shared,own,point,tuning,shown.Brightness,dark,FanStores.For(shown,tuning,dark),map,origin);
     }

@@ -20,10 +20,19 @@ public class HostReplyCodesTests
     [InlineData(HostReplyCodes.HubBusy,"DeadWare is still switching. Try again in a moment.")]
     [InlineData(HostReplyCodes.HubStale,"That reading was more than two minutes old. Click the switch again.")]
     [InlineData(HostReplyCodes.BadHubMode,"That hub mode isn't one DeadWare knows.")]
+    [InlineData(HostReplyCodes.BadFanMode,"That front fans mode isn't one DeadWare knows.")]
+    [InlineData(HostReplyCodes.BadFanEffect,"That effect or setting isn't one DeadWare knows.")]
+    [InlineData(HostReplyCodes.BadFanColor,"That fan or colour isn't one DeadWare knows.")]
+    [InlineData(HostReplyCodes.BadFanStored,"That choice isn't one DeadWare knows.")]
+    [InlineData(HostReplyCodes.FansNotPlaying,"First Light plays only while DeadWare drives the front fans with First Light chosen.")]
     public void Every_short_code_is_explained(string code,string text)=>Assert.Equal(text,HostReplyCodes.Explain(code));
 
     [Fact]
     public void The_hub_codes_are_these_words()=>Assert.Equal(("hub busy","hub stale","bad hub mode"),(HostReplyCodes.HubBusy,HostReplyCodes.HubStale,HostReplyCodes.BadHubMode));
+
+    [Fact]
+    public void The_fan_codes_are_these_words()
+        =>Assert.Equal(("bad fan mode","bad fan effect","bad fan color","bad fan stored","fans not playing"),(HostReplyCodes.BadFanMode,HostReplyCodes.BadFanEffect,HostReplyCodes.BadFanColor,HostReplyCodes.BadFanStored,HostReplyCodes.FansNotPlaying));
 
     [Fact]
     public void A_sentence_from_the_host_is_shown_as_it_came()=>Assert.Equal("Brightness must be 0 to 100.",HostReplyCodes.Explain("Brightness must be 0 to 100."));

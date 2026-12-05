@@ -18,6 +18,7 @@ public class DeviceHostProtocolTests
     static HubView FullHub()=>new(HubStates.GaveBack,HubReasons.OpenRgbHasIt,HubReasons.RestartSpent,Readings(),new DateTimeOffset(2026,11,25,19,42,0,TimeSpan.FromHours(1)),
         new HubStop{Kind=HubStops.Slower,Part=HubPartKinds.Fan,Number=2,Before=1326,After=1193},
         new HubReading(true,new DateTimeOffset(2026,11,25,19,41,0,TimeSpan.FromHours(1)),Readings(),HubReasons.ICue,"detail"),"silent","type 0x1A, model 0x01");
+    static FanView FullFans()=>new(FanStates.LetGo,FanReasons.OpenRgbHasIt,FanReasons.RestartSpent,FanHolds.Chosen,FanSent.Full,FanReasons.Asleep,"detail");
     public static IEnumerable<object[]> Messages()
     {
         yield return [new GetStateRequest{Id=1}];
@@ -62,6 +63,16 @@ public class DeviceHostProtocolTests
         yield return [new SetHubModeRequest(HubModes.OpenRgb){Id=62}];
         yield return [new HubReadingsEvent(Readings()){Id=63}];
         yield return [new StateEvent(st with{Hub=FullHub(),Devices=[st.Devices[0] with{Hub=HubRoutes.Driven}]}){Id=64}];
+        // Lighting 6.
+        yield return [new SetFanModeRequest(FanModes.Driven){Id=80}];
+        yield return [new SetFanModeRequest(FanModes.OpenRgb){Id=81}];
+        yield return [new SetFanEffectRequest("lighthouse",new(){["speed"]="30",["dir"]="ccw"}){Id=82}];
+        yield return [new SetFanEffectRequest("follow",null){Id=83}];
+        yield return [new SetFanColorRequest(2,"#FF8800"){Id=84}];
+        yield return [new SetFanColorRequest(0,null){Id=85}];
+        yield return [new SetFanStoredRequest("desk"){Id=86}];
+        yield return [new PlayFansRequest{Id=87}];
+        yield return [new StateEvent(st with{Fans=FullFans(),Devices=[st.Devices[0] with{Fans=FanRoutes.Own}]}){Id=88}];
     }
     static async Task<HostMessage?> RoundTrip(HostMessage m)
     {
@@ -106,6 +117,8 @@ public class DeviceHostProtocolTests
                 Assert.Equal(sent.Devices[0].Mouse,d.Mouse);
                 Assert.Equal(sent.Devices[0].Hub,d.Hub);
                 Assert.Equal(System.Text.Json.JsonSerializer.Serialize(sent.Hub),System.Text.Json.JsonSerializer.Serialize(s.Hub));
+                Assert.Equal(sent.Devices[0].Fans,d.Fans);
+                Assert.Equal(sent.Fans,s.Fans);
                 if(!sent.KeyHook){Assert.False(d.CanPaint);Assert.Null(d.Paint);Assert.Null(d.Layers);Assert.Null(d.Looks);Assert.Null(d.Look);Assert.False(d.LookChanged);Assert.Equal(0,d.SkippedKeys);Assert.Null(d.SkippedLayerLights);break;}
                 Assert.True(d.CanPaint);
                 var key=Assert.Single(d.Paint!);Assert.Equal((3,"Key: W","#FF0000"),(key.Key,key.Value.Name,key.Value.Color));
@@ -139,6 +152,11 @@ public class DeviceHostProtocolTests
                 break;
             case HubReadingsEvent h:
                 Assert.Equal(System.Text.Json.JsonSerializer.Serialize(h.Readings),System.Text.Json.JsonSerializer.Serialize(Assert.IsType<HubReadingsEvent>(back).Readings));
+                break;
+            case SetFanEffectRequest fe:
+                var feb=Assert.IsType<SetFanEffectRequest>(back);
+                Assert.Equal(fe.Effect,feb.Effect);
+                Assert.Equal(fe.Settings?.OrderBy(e=>e.Key),feb.Settings?.OrderBy(e=>e.Key));
                 break;
             default: Assert.Equal(m,back); break;
         }
@@ -411,6 +429,50 @@ public class DeviceHostProtocolTests
         var state=Assert.IsType<StateEvent>(await DeviceHostProtocol.ReadAsync(Frame(json),default)).State;
         Assert.Null(state.Hub);
         Assert.Null(Assert.Single(state.Devices).Hub);
+    }
+    // Lighting 6: a 0.23.0 state has no fans members and reads with none.
+    [Fact] public async Task A_0_23_state_reads_with_no_fans()
+    {
+        const string json="""{"type":"state","Version":1,"Id":74,"State":{"Status":"Running","Message":"","Elevated":false,"Conflicts":[],"Devices":[{"Key":"k","Name":"Keys","Type":5,"Kind":"Hardware","Mode":"Static","OwnEffect":null,"StaysLitWhenOff":true,"Zones":[],"Mouse":null,"Hub":"driven"}],"Settings":{},"Hub":{"State":"driving"}}}""";
+        var state=Assert.IsType<StateEvent>(await DeviceHostProtocol.ReadAsync(Frame(json),default)).State;
+        Assert.Null(state.Fans);
+        Assert.Equal("driving",state.Hub!.State);
+        var d=Assert.Single(state.Devices);
+        Assert.Null(d.Fans);
+        Assert.Equal("driven",d.Hub);
+    }
+    [Fact] public async Task The_fans_state_reads_from_literal_json()
+    {
+        const string json="""{"type":"state","Version":1,"Id":75,"State":{"Status":"Running","Message":"","Elevated":false,"Conflicts":[],"Devices":[{"Key":"nodepro","Name":"Corsair Lighting Node Pro","Type":4,"Kind":"Direct","Mode":null,"OwnEffect":null,"StaysLitWhenOff":false,"Zones":[],"Fans":"driven"}],"Settings":{},"Fans":{"State":"letGo","Reason":"icue","Holds":"black","Sent":"none"}}}""";
+        var state=Assert.IsType<StateEvent>(await DeviceHostProtocol.ReadAsync(Frame(json),default)).State;
+        Assert.Equal(("letGo","icue",null,"black","none",null,null),(state.Fans!.State,state.Fans.Reason,state.Fans.Detail,state.Fans.Holds,state.Fans.Sent,state.Fans.Problem,state.Fans.ProblemDetail));
+        Assert.Equal("driven",Assert.Single(state.Devices).Fans);
+    }
+    [Fact] public async Task A_fan_view_with_only_a_state_holds_unknown()
+    {
+        const string json="""{"type":"state","Version":1,"Id":76,"State":{"Status":"Running","Message":"","Elevated":false,"Conflicts":[],"Devices":[],"Settings":{},"Fans":{"State":"off"}}}""";
+        var f=Assert.IsType<StateEvent>(await DeviceHostProtocol.ReadAsync(Frame(json),default)).State.Fans!;
+        Assert.Equal(("off","unknown"),(f.State,f.Holds));
+    }
+    [Fact] public async Task The_fans_mode_travels_as_text()
+    {
+        var ms=new MemoryStream();
+        await DeviceHostProtocol.WriteAsync(ms,new SetFanModeRequest("driven"){Id=77},default);
+        var json=System.Text.Encoding.UTF8.GetString(ms.ToArray().AsSpan(4));
+        Assert.Contains("\"Mode\":\"driven\"",json);
+        Assert.Contains("\"type\":\"setFanMode\"",json);
+        Assert.Equal("openrgb",Assert.IsType<SetFanModeRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanMode","Version":1,"Id":2,"Mode":"openrgb"}"""),default)).Mode);
+    }
+    [Fact] public async Task The_fan_messages_use_their_discriminators()
+    {
+        var e=Assert.IsType<SetFanEffectRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanEffect","Version":1,"Id":1,"Effect":"gears","Settings":{"n":"3"}}"""),default));
+        Assert.Equal(("gears","3"),(e.Effect,Assert.Single(e.Settings!).Value));
+        Assert.Null(Assert.IsType<SetFanEffectRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanEffect","Version":1,"Id":1,"Effect":"follow","Settings":null}"""),default)).Settings);
+        var c=Assert.IsType<SetFanColorRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanColor","Version":1,"Id":2,"Fan":1,"Color":"#010203"}"""),default));
+        Assert.Equal((1,"#010203"),(c.Fan,c.Color));
+        Assert.Null(Assert.IsType<SetFanColorRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanColor","Version":1,"Id":2,"Fan":2,"Color":null}"""),default)).Color);
+        Assert.Equal("rainbow",Assert.IsType<SetFanStoredRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"setFanStored","Version":1,"Id":3,"Choice":"rainbow"}"""),default)).Choice);
+        Assert.IsType<PlayFansRequest>(await DeviceHostProtocol.ReadAsync(Frame("""{"type":"playFans","Version":1,"Id":4}"""),default));
     }
     [Fact] public async Task The_hub_mode_travels_as_text()
     {
