@@ -1,0 +1,777 @@
+using DeadWare.Core;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace DeadWare.Devices.Tests;
+
+// Lighting 6: the node core over the fakes of Task 6, stepped by each test itself on fake time. Every test ends with Settled(): the fake lock is
+// not held and every Enter had its Exit; reading Held also fails the test for any check the fakes keep (a write or read outside the lock or from
+// another thread, a frame off the list) that the core's own catch swallowed. "The static scene" is Follow the desk on Static, shared colour
+// #4682B4, lit, choice desk, Wave colours #4682B4 and #FF8A3D, no tuning, page 100, origin the fake's timestamp at the start.
+public sealed class NodeCoreTests:IDisposable
+{
+    readonly string dir=Path.Combine(Path.GetTempPath(),"deadware-nodecore-"+Guid.NewGuid().ToString("N"));
+    readonly HostLog log;
+    readonly FakeTimeProvider time=new();
+    readonly FakeHubLock corsairLock;
+    readonly FakeNodeTransport fake;
+    readonly NodeCore core;
+    readonly DateTimeOffset start;
+    readonly long origin;
+    readonly ManualResetEventSlim hang=new(false),entered=new(false);
+    static readonly Rgb Steel=new(0x46,0x82,0xB4),Orange=new(0xFF,0x8A,0x3D);
+    const string Scanner=FanEffectCatalogue.Scanner;
+
+    public NodeCoreTests()
+    {
+        log=new HostLog(Path.Combine(dir,"logs"));
+        corsairLock=new(time);
+        fake=new(time,corsairLock);
+        core=new(fake,corsairLock,time,log);
+        start=time.GetUtcNow();
+        origin=time.GetTimestamp();
+    }
+
+    public void Dispose()
+    {
+        hang.Set();
+        core.Abort();
+        log.Dispose();
+        try{Directory.Delete(dir,true);}catch{}
+    }
+
+    FanScene Scene(string effect=FanEffectCatalogue.Follow,bool dark=false)=>new(effect,FanEffectCatalogue.Filled(effect,null),EffectKind.Static,null,[Steel,Orange],Steel,
+        [null,null,null],null,null,100,dark,dark?FanStore.Black:new FanStore(FanStoreKind.ColorShift,Steel,Orange),FanMap.Default,origin);
+
+    void Settled(){Assert.False(corsairLock.Held);Assert.Equal(corsairLock.Enters,corsairLock.Exits);}
+    double NowMs()=>(time.GetUtcNow()-start).TotalMilliseconds;
+    // Moves the fake clock to ms after the test's start (never back).
+    void To(double ms)
+    {
+        var d=start+TimeSpan.FromTicks((long)Math.Round(ms*TimeSpan.TicksPerMillisecond))-time.GetUtcNow();
+        if(d>TimeSpan.Zero) time.Advance(d);
+    }
+    TimeSpan At(double ms){To(ms);return core.Step();}
+    // Steps whenever the core asks, up to ms after the start.
+    static void RunTo(NodeCore c,FakeTimeProvider t,Func<double> now,double ms)
+    {
+        var w=c.Step();
+        while(now()+w.TotalMilliseconds<=ms+1e-6){t.Advance(w);w=c.Step();}
+    }
+    void RunTo(double ms)=>RunTo(core,time,NowMs,ms);
+    // Allows, posts and steps until the first picture is sent; returns that moment.
+    static double Take(NodeCore c,FakeTimeProvider t,Func<double> now,FanScene s)
+    {
+        c.Post(s);c.Allow(null);
+        for(int k=0;k<10;k++)
+        {
+            var at=now();
+            var w=c.Step();
+            if(c.Snapshot.State=="driving") return at;
+            t.Advance(w);
+        }
+        Assert.Equal("driving",c.Snapshot.State);
+        return 0;
+    }
+    double Take(FanScene? s=null)=>Take(core,time,NowMs,s??Scene());
+    static string Hex(byte[] b)=>string.Join(" ",b.Select(x=>x.ToString("X2")));
+    List<string> Commands()=>fake.Commands.Select(Hex).ToList();
+    static string Plane(int plane,string value)=>$"32 00 00 30 0{plane} "+string.Join(" ",Enumerable.Repeat(value,48));
+    // The log's lines without their time prefix.
+    string[] Lines(){var p=Path.Combine(dir,"logs","devices.log");return File.Exists(p)?File.ReadAllLines(p).Select(l=>l[(l.IndexOf(' ')+1)..]).ToArray():[];}
+    int LogCount(string line)=>Lines().Count(l=>l==line);
+    List<(double Enter,double Exit)> Holds(FakeHubLock l)=>l.Holds.Select(h=>((h.Enter-start).TotalMilliseconds,(h.Exit-start).TotalMilliseconds)).ToList();
+    List<(double Enter,double Exit)> Holds()=>Holds(corsairLock);
+    static bool All(Rgb[] picture,Rgb c)=>picture.Length==48&&picture.All(x=>x==c);
+
+    [Fact]
+    public void A_core_nobody_allowed_never_opens_the_box()
+    {
+        core.Post(Scene());
+        for(int k=1;k<=12;k++) At(5000*k);
+        Assert.Equal(0,fake.Opens);
+        Assert.Empty(fake.Writes);
+        Assert.Equal("off",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void A_core_with_no_scene_never_opens_the_box()
+    {
+        core.Allow(null);
+        for(int k=1;k<=12;k++) At(5000*k);
+        Assert.Equal(0,fake.Opens);
+        Assert.Empty(fake.Writes);
+        Settled();
+    }
+
+    [Fact]
+    public void The_take_sends_firmware_declaration_then_the_first_picture()
+    {
+        Take();
+        Assert.Equal(new[]{"02","37 00","34 00","38 00 01","35 00 00 30 01 02 01 00 00 46 82 B4 FF 8A 3D","33 FF",
+            "38 00 02",Plane(0,"46"),Plane(1,"82"),Plane(2,"B4"),"33 FF"},Commands());
+        Assert.Equal(3,corsairLock.Enters);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.True(All(Assert.Single(fake.Pictures),Steel));
+        Settled();
+    }
+
+    [Fact]
+    public void The_take_logs_its_trace()
+    {
+        Take();
+        Assert.Equal(new[]{"fans: take started (no picture sent yet in this run)","fans: firmware 0.10.4",
+            "fans: light count declared (the first take since DeadWare started; stored Color Shift, 2 colours)","fans: first picture sent"},Lines());
+        Settled();
+    }
+
+    [Fact]
+    public void A_moving_scene_sends_25_pictures_a_second_on_the_grid()
+    {
+        var first=Take(Scene(Scanner));
+        RunTo(first+999);
+        Assert.Equal(25,fake.Pictures.Count);
+        Assert.Equal(Enumerable.Range(0,25).Select(k=>40*k),Holds().Skip(2).Select(h=>(int)Math.Round(h.Enter-first)));
+        Settled();
+    }
+
+    [Fact]
+    public void A_late_worker_skips_to_now()
+    {
+        var first=Take(Scene(Scanner));
+        Assert.Equal(TimeSpan.FromMilliseconds(40),At(first+130));            // one picture, the next due 40 ms after it
+        Assert.Equal(2,fake.Pictures.Count);
+        At(first+169);
+        Assert.Equal(2,fake.Pictures.Count);
+        At(first+170);
+        Assert.Equal(3,fake.Pictures.Count);
+        Assert.Equal(new[]{0,130,170},Holds().Skip(2).Select(h=>(int)Math.Round(h.Enter-first)));
+        Settled();
+    }
+
+    [Fact]
+    public void An_unchanged_picture_is_sent_once_and_again_at_2_s()
+    {
+        var first=Take();
+        RunTo(first+1999);
+        Assert.Single(fake.Pictures);
+        RunTo(first+2000);
+        Assert.Equal(2,fake.Pictures.Count);
+        Assert.Equal(2000,(int)Math.Round(Holds()[^1].Enter-first));
+        Settled();
+    }
+
+    [Fact]
+    public void Dark_sends_black_and_keeps_hold()
+    {
+        var first=Take();
+        core.Post(Scene(dark:true));
+        RunTo(first+40);
+        Assert.Equal(2,fake.Pictures.Count);
+        Assert.True(All(fake.Pictures[^1],Rgb.Black));
+        Assert.Equal("driving",core.Snapshot.State);
+        RunTo(first+2039);
+        Assert.Equal(2,fake.Pictures.Count);
+        RunTo(first+2040);                                                   // black again 2 s on
+        Assert.Equal(3,fake.Pictures.Count);
+        Assert.True(All(fake.Pictures[^1],Rgb.Black));
+        core.Post(Scene());
+        RunTo(first+2080);
+        Assert.Equal(4,fake.Pictures.Count);
+        Assert.True(All(fake.Pictures[^1],Steel));
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void A_busy_lock_skips_a_picture_and_is_logged_once()
+    {
+        var first=Take(Scene(Scanner));
+        RunTo(first+400);
+        int writes=fake.Writes.Count;
+        corsairLock.Busy=true;
+        RunTo(first+699);                                                    // the pictures due at 440 to 680 ms find it busy
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal("driving",core.Snapshot.State);
+        corsairLock.Busy=false;
+        RunTo(first+720);
+        Assert.True(fake.Writes.Count>writes);
+        Assert.Equal(1,LogCount("fans: Corsair lock busy"));
+        Assert.Equal(1,LogCount("fans: Corsair lock free again (busy for 0.3 s)"));
+        Settled();
+    }
+
+    [Fact]
+    public void A_unit_stops_at_its_first_missing_reply_and_the_next_starts_with_a_drain()
+    {
+        var first=Take();
+        core.Post(Scene(dark:true));
+        RunTo(first+40);                                                     // black sent at 40 ms
+        fake.SilentAt=0x32;
+        core.Post(Scene());
+        int before=fake.Writes.Count;
+        RunTo(first+80);                                                     // the lit picture at 80 ms: plane red is not answered
+        var unit=Commands().Skip(before).ToList();
+        Assert.Equal(new[]{"38 00 02",Plane(0,"46")},unit);
+        Assert.Equal(1,LogCount("fans: plane red: no reply"));
+        fake.SilentAt=null;
+        core.Post(Scene(dark:true));                                         // the next picture equals the last one sent, 40 ms after it
+        int reads=fake.Limits.Count,pictures=fake.Pictures.Count;
+        RunTo(first+300);
+        var h=Holds();
+        Assert.Equal(130,(int)Math.Round(h[4].Exit-first));
+        Assert.Equal(230,(int)Math.Round(h[5].Enter-first));                // 100 ms after the failed unit
+        Assert.Equal(1,fake.Limits[reads]);                                  // it begins with a drain
+        Assert.Equal(pictures+1,fake.Pictures.Count);                        // and is sent although unchanged
+        Assert.True(All(fake.Pictures[^1],Rgb.Black));
+        Settled();
+    }
+
+    [Fact]
+    public void A_status_not_in_the_table_ends_the_unit()
+    {
+        var first=Take(Scene(Scanner));
+        RunTo(first+400);
+        fake.Status[0x33]=0x01;
+        RunTo(first+440);
+        fake.Status.Remove(0x33);
+        Assert.Equal("33 FF",Commands()[^1]);
+        Assert.Equal(1,LogCount("fans: commit: status 01"));
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(0x02)][InlineData(0x32)][InlineData(0x33)][InlineData(0x34)][InlineData(0x35)][InlineData(0x37)][InlineData(0x38)]
+    public void Accepted_is_00_for_every_command(byte command)
+    {
+        Assert.True(NodeCore.Accepted(command,0x00));
+        Assert.False(NodeCore.Accepted(command,0x01));
+    }
+
+    // Recheck, a forbid and an allow every 5 s: none of them shortens the retry.
+    void Noise(double ms){core.Allow("deadlight");core.Recheck();At(ms);core.Allow(null);core.Step();}
+
+    [Fact]
+    public void Three_failed_pictures_let_go_and_retry_at_30_s_then_60_s()
+    {
+        var first=Take(Scene(Scanner));
+        fake.Silent=true;
+        RunTo(first+1000);
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.Equal(1,LogCount("fans: let go (the fans' box stopped answering)"));
+        Assert.Equal(1,LogCount("fans: software: no reply"));               // the first of the run only
+        var letGo=Holds()[^1].Exit;
+        Assert.Equal(390,(int)Math.Round(letGo-first));                     // failures at 40, 190 and 340 ms, each 50 ms long
+        for(int k=1;k<6;k++) Noise(letGo+5000*k);
+        Assert.Equal(1,fake.Opens);
+        Noise(letGo+30000);
+        Assert.Equal(2,fake.Opens);                                          // the retry at 30 s; still silent: the next is 60 s on
+        Assert.Equal(1,LogCount("fans: firmware: no reply"));
+        for(int k=7;k<=18;k++) Noise(letGo+5000*k);
+        Assert.Equal(2,fake.Opens);
+        fake.Silent=false;
+        At(letGo+90049);
+        Assert.Equal(2,fake.Opens);
+        At(letGo+90050);                                                     // 60 s after the failed retake's let-go at 30.05 s
+        Assert.Equal(3,fake.Opens);
+        RunTo(letGo+90150);
+        Assert.Equal("driving",core.Snapshot.State);
+        fake.Silent=true;
+        RunTo(letGo+91000);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        var again=Holds()[^1].Exit;
+        for(int k=1;k<6;k++) Noise(again+5000*k);
+        Assert.Equal(3,fake.Opens);
+        Noise(again+30000);                                                  // after a good take the retry is 30 s again
+        Assert.Equal(4,fake.Opens);
+        Assert.Equal(1,fake.CountWrites(0x38,0x00,0x01));                    // no 38 00 01 after the first take's own (ruling P15)
+        Settled();
+    }
+
+    // As the hub's (ruling R21): each try counts the boxes, opens one and waits for the lock; a busy spell is not a new take.
+    [Fact]
+    public void A_take_that_finds_the_lock_busy_tries_again_no_sooner_than_1_s()
+    {
+        corsairLock.Busy=true;
+        core.Post(Scene());core.Allow(null);
+        Assert.Equal(TimeSpan.FromSeconds(1),At(0));
+        Assert.False(core.Snapshot.PortOpen);                                // closed again after the busy try
+        At(250);At(999);
+        Assert.Equal(1,fake.Opens);
+        Assert.Equal(1,fake.Closes);
+        Assert.Empty(fake.Writes);
+        At(1000);
+        Assert.Equal(2,fake.Opens);
+        Assert.Equal(1,LogCount("fans: take started (no picture sent yet in this run)"));
+        corsairLock.Busy=false;
+        RunTo(2100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    // Fix round 1, minor 1: a forbid and an allow in between do not shorten the 1 s.
+    [Fact]
+    public void A_forbid_between_busy_takes_does_not_shorten_the_1_s()
+    {
+        corsairLock.Busy=true;
+        core.Post(Scene());core.Allow(null);
+        At(0);
+        core.Allow("deadlight");At(300);
+        core.Allow(null);At(500);
+        Assert.Equal(1,fake.Opens);
+        At(999);
+        Assert.Equal(1,fake.Opens);
+        At(1000);
+        Assert.Equal(2,fake.Opens);
+        Settled();
+    }
+
+    [Fact]
+    public void A_port_error_that_says_gone_lets_go_as_not_found()
+    {
+        var first=Take(Scene(Scanner));
+        fake.Gone=true;
+        RunTo(first+100);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("noBox",core.Snapshot.Reason);
+        Assert.Equal(1,fake.Closes);
+        RunTo(first+600000);
+        Assert.Equal(1,fake.Opens);                                          // no open before the Recheck
+        core.Recheck();
+        RunTo(NowMs()+100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(2,fake.Opens);
+        Settled();
+    }
+
+    [Fact]
+    public void No_box_and_two_boxes_wait_for_a_recheck()
+    {
+        fake.Boxes=0;
+        core.Post(Scene());core.Allow(null);
+        RunTo(600000);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("noBox",core.Snapshot.Reason);
+        Assert.Equal(0,fake.Opens);
+        Assert.Equal(1,LogCount("fans: take started (no picture sent yet in this run)"));   // held, not tried again
+        Assert.Equal(1,LogCount("fans: let go (the fans' box was not found)"));
+        Assert.Equal(0,LogCount("fans: box disappeared"));
+        fake.Boxes=1;
+        core.Recheck();
+        RunTo(NowMs()+100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,LogCount("fans: box appeared"));
+        fake.Boxes=2;
+        core.Quiet();core.Step();core.Resume();
+        RunTo(NowMs()+100);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("twoBoxes",core.Snapshot.Reason);
+        core.Recheck();
+        RunTo(NowMs()+100);
+        Assert.Equal("twoBoxes",core.Snapshot.Reason);
+        Assert.Equal(1,LogCount("fans: more than one box listed"));
+        Assert.Equal(1,fake.Opens);
+        Settled();
+    }
+
+    [Fact]
+    public void A_lock_that_cannot_be_made_is_never_retried()
+    {
+        corsairLock.Problem="the lock could not be made";
+        core.Post(Scene());core.Allow(null);
+        RunTo(600000);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("noLock",core.Snapshot.Reason);
+        Assert.Equal(0,fake.Opens);
+        Assert.Empty(fake.Writes);
+        Assert.Equal(1,LogCount("fans: take started (no picture sent yet in this run)"));   // never tried again in this run
+        Assert.Equal(1,LogCount("fans: let go (DeadWare can't use the lock Corsair programs share: the lock could not be made)"));
+        Settled();
+    }
+
+    [Fact]
+    public void No_unit_keeps_the_lock_past_150_ms_when_every_reply_is_at_its_limit()
+    {
+        var first=Take(Scene(Scanner));
+        int before=Holds().Count;
+        fake.Latency=TimeSpan.FromMilliseconds(50);
+        RunTo(first+10000);
+        var pictures=Holds().Skip(before).ToList();
+        Assert.Equal(3,pictures.Count);                                      // three in a row, then let go
+        Assert.All(pictures,h=>Assert.Equal(101,(int)Math.Round(h.Exit-h.Enter)));   // a 1 ms drain, then abandoned at the second reply (101 ms)
+        Assert.True(corsairLock.LongestHeld<=TimeSpan.FromMilliseconds(150));
+        Assert.Equal(1,LogCount("fans: plane red: too slow"));
+        // A take with a declaration under the same latency.
+        var other=new Rig(time);
+        other.Fake.Latency=TimeSpan.FromMilliseconds(50);
+        other.Core.Post(Scene());other.Core.Allow(null);
+        RunTo(other.Core,time,NowMs,NowMs()+1000);
+        Assert.Equal(new[]{51,101},Holds(other.Lock).Select(h=>(int)Math.Round(h.Exit-h.Enter)));
+        Assert.True(other.Lock.LongestHeld<=TimeSpan.FromMilliseconds(150));
+        Assert.Equal("silent",other.Core.Snapshot.Reason);
+        Assert.False(other.Lock.Held);
+        Settled();
+    }
+
+    [Fact]
+    public void After_a_unit_the_lock_is_not_entered_again_within_10_ms()
+    {
+        var first=Take(Scene(Scanner));
+        var take=Holds();
+        Assert.True(take[1].Enter-take[0].Exit>=10);
+        Assert.True(take[2].Enter-take[1].Exit>=10);
+        var w=At(first+40);
+        Assert.True(w>=TimeSpan.FromMilliseconds(10));
+        int enters=corsairLock.Enters;
+        core.Step();
+        Assert.Equal(enters,corsairLock.Enters);
+        var done=core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        Assert.True(core.Step()<=TimeSpan.FromMilliseconds(10));             // the hand-back waits for the 10 ms
+        Assert.Equal(enters,corsairLock.Enters);
+        RunTo(first+200);
+        Assert.True(done.IsCompleted);
+        var h=Holds();
+        Assert.Equal(enters+1,h.Count);
+        Assert.True(h[^1].Enter-h[^2].Exit>=10);
+        Settled();
+    }
+
+    // Fix round 1, I1: a hand-back whose first try fails before the store and whose second try stores starts the minute at that store.
+    [Fact]
+    public void A_hand_back_whose_first_try_fails_before_the_store_counts_the_second_tries_store()
+    {
+        Take();                                                              // the declaration's store at 10 ms
+        fake.SilentAt=0x34;
+        core.Allow("off");
+        At(70000);                                                           // try 1: 37 00 accepted, 34 00 unanswered (70.05 s)
+        fake.SilentAt=null;
+        RunTo(70500);                                                        // try 2, 100 ms later, stores
+        Assert.Equal(2,fake.Stores.Count);
+        Assert.Equal(70150,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal("full",core.Snapshot.Sent);
+        core.Allow(null);
+        RunTo(70700);
+        Assert.Equal("driving",core.Snapshot.State);
+        int writes=fake.Writes.Count;
+        core.Allow("noLighting");
+        At(100000);                                                          // 29.85 s after that store: inside the minute
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,LogCount("fans: closed without a hand-back (a store was sent less than a minute ago)"));
+        Settled();
+    }
+
+    // Fix round 1, I2: a stop that arrives while a let-go runs cuts its budget to the stop's time left.
+    [Fact]
+    public void A_stop_that_arrives_during_a_let_go_cuts_its_budget()
+    {
+        Take();
+        fake.SilentAt=0x35;
+        core.Allow("off");
+        At(70000);                                                           // try 1 fails at the store, 50 ms in
+        var done=core.LetGoAsync(TimeSpan.FromMilliseconds(450));           // at 70.05 s; a second try at 70.15 s would have 350 ms
+        RunTo(71000);
+        fake.SilentAt=null;
+        Assert.True(done.IsCompleted);
+        Assert.Equal(2,fake.CountWrites(0x37,0x00));                         // the declaration's and try 1's, no second try
+        Assert.Equal(1,LogCount("fans: hand-back failed at stored (no reply); no time for a second try; closed"));
+        Settled();
+    }
+
+    // Fix round 1, I3: the short form's unit waits AfterUnit after the last unit, as every other unit does.
+    [Fact]
+    public void The_short_form_waits_10_ms_after_a_unit()
+    {
+        var rig=new Rig(time,log,NodeLetGo.Short);
+        var first=Take(rig.Core,time,NowMs,Scene(Scanner));
+        To(first+40);rig.Core.Step();                                        // a picture unit, its exit at 40 ms
+        int enters=rig.Lock.Enters;
+        To(first+42);
+        rig.Core.Allow("icue");
+        rig.Core.Step();
+        Assert.Equal(enters,rig.Lock.Enters);                                // not 2 ms after the unit
+        RunTo(rig.Core,time,NowMs,first+200);
+        var h=Holds(rig.Lock);
+        Assert.Equal(enters+1,h.Count);
+        Assert.Equal(50,(int)Math.Round(h[^1].Enter-first));
+        Assert.Equal(new[]{"38 00 01","33 FF"},rig.Fake.Commands.Select(Hex).TakeLast(2));
+        Assert.False(rig.Lock.Held);
+        Settled();
+    }
+
+    // Fix round 1, minor 2: a busy spell that a let-go cut off is not reported as freed at the next take.
+    [Fact]
+    public void A_busy_spell_ends_with_the_hold()
+    {
+        var first=Take(Scene(Scanner));
+        corsairLock.Busy=true;
+        RunTo(first+200);
+        core.Quiet();core.Step();
+        corsairLock.Busy=false;
+        core.Resume();
+        RunTo(NowMs()+100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,LogCount("fans: Corsair lock busy"));
+        Assert.DoesNotContain(Lines(),l=>l.StartsWith("fans: Corsair lock free again"));
+        Settled();
+    }
+
+    sealed class Rig
+    {
+        public readonly FakeHubLock Lock;public readonly FakeNodeTransport Fake;public readonly NodeCore Core;
+        public Rig(FakeTimeProvider time,HostLog? log=null,NodeLetGo shortForm=NodeCore.ShortForm){Lock=new(time);Fake=new(time,Lock);Core=new(Fake,Lock,time,log??new HostLog(null),shortForm);}
+    }
+
+    // Ruling P15 b: a take at 19 ms a reply (the declaration completes); pictures at 50 ms (abandoned at the second reply, three in a row, let go);
+    // and a second core, taken at 19 ms, whose full hand-back runs at 50 ms.
+    (Rig Second,Task Done) Phases()
+    {
+        fake.Latency=TimeSpan.FromMilliseconds(19);
+        Take(Scene(Scanner));
+        Assert.Single(fake.Stores);
+        Fair(Holds());
+        fake.Latency=TimeSpan.FromMilliseconds(50);
+        RunTo(NowMs()+1000);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        var second=new Rig(time,log);
+        second.Fake.Latency=TimeSpan.FromMilliseconds(19);
+        Take(second.Core,time,NowMs,Scene(Scanner));
+        RunTo(second.Core,time,NowMs,NowMs()+200);
+        second.Fake.Latency=TimeSpan.FromMilliseconds(50);
+        var done=second.Core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        RunTo(second.Core,time,NowMs,NowMs()+1000);
+        return (second,done);
+    }
+
+    // Every hold at most 150 ms, every gap between holds at least 10 ms: a hub worker waiting 250 ms always gets in.
+    static void Fair(List<(double Enter,double Exit)> holds)
+    {
+        Assert.All(holds,h=>Assert.True(h.Exit-h.Enter<=150+1e-6,$"a hold of {h.Exit-h.Enter} ms"));
+        for(int k=1;k<holds.Count;k++) Assert.True(holds[k].Enter-holds[k-1].Exit>=10-1e-6,$"a gap of {holds[k].Enter-holds[k-1].Exit} ms");
+    }
+
+    [Fact]
+    public void The_fans_leave_the_hub_its_turn_in_every_unit()
+    {
+        var (second,done)=Phases();
+        Fair(Holds());
+        Fair(Holds(second.Lock));
+        Assert.True(done.IsCompleted);
+        Assert.Equal(3,second.Fake.CountWrites(0x37,0x00));                 // the take's declaration, then both tries, each abandoned at begin
+        Assert.Equal(1,LogCount("fans: hand-back failed at begin (too slow), twice; closed"));
+        Assert.False(second.Lock.Held);
+        Settled();
+    }
+
+    [Fact]
+    public void Every_read_has_a_limit_of_1_or_50_ms()
+    {
+        var (second,_)=Phases();
+        Assert.Equal(new[]{1,50},fake.Limits.Distinct().Order());
+        Assert.Equal(new[]{1,50},second.Fake.Limits.Distinct().Order());
+        Settled();
+    }
+
+    [Fact]
+    public void Stale_reports_are_drained_and_counted()
+    {
+        var first=Take(Scene(Scanner));
+        fake.Stale=2;
+        RunTo(first+10000);
+        Assert.Equal(251,fake.Pictures.Count);                               // every picture accepted, the one after the stale reports too (0 to 10 s)
+        Assert.Contains(Lines(),l=>l.StartsWith("fans: in the last 10 s: ")&&l.Contains(", 2 reports discarded before a picture;"));
+        Assert.Equal(1,LogCount("fans: a reply nobody here asked for was waiting; another program may be talking to the box"));
+        Settled();
+    }
+
+    [Fact]
+    public void A_drain_reads_at_most_8()
+    {
+        fake.Stale=20;
+        core.Post(Scene());core.Allow(null);
+        core.Step();
+        var limits=fake.Limits;
+        Assert.Equal(Enumerable.Repeat(1,8),limits.Take(8));                 // 8 drain reads before the first write
+        Assert.Equal(50,limits[8]);
+        Assert.Equal(new[]{"02"},Commands());                                // then the unit goes on
+        Settled();
+    }
+
+    [Fact]
+    public void Quiet_sends_nothing_and_closes()
+    {
+        var first=Take(Scene(Scanner));
+        int writes=fake.Writes.Count;
+        core.Quiet();
+        RunTo(first+10000);
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("waking",core.Snapshot.Reason);
+        Settled();
+    }
+
+    [Fact]
+    public void Resume_takes_again_from_the_top()
+    {
+        Take();
+        core.Quiet();core.Step();
+        int writes=fake.Writes.Count;
+        core.Resume();
+        RunTo(NowMs()+200);
+        Assert.Equal("02",Commands()[writes]);
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void The_snapshot_carries_seen_port_clock_and_scene()
+    {
+        int changes=0;
+        core.Changed+=()=>changes++;
+        core.Post(Scene());
+        core.Allow(null);core.Allow(null);core.Allow(null);
+        Assert.False(core.Snapshot.PortOpen);
+        Assert.Equal(0,core.Snapshot.Seen);
+        time.Advance(core.Step());                                           // the take's first unit
+        Assert.True(core.Snapshot.PortOpen);
+        Assert.Equal(3,core.Snapshot.Seen);
+        Assert.Null(core.Snapshot.Clock);
+        time.Advance(core.Step());                                           // the declaration
+        int before=changes;
+        var first=NowMs();
+        core.Step();                                                         // the first picture
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.NotNull(core.Snapshot.Clock);
+        Assert.NotNull(core.Snapshot.Scene);
+        Assert.Equal(before+1,changes);
+        RunTo(first+10000);                                                  // 10 s of an unchanged picture: no other change
+        Assert.Equal(before+1,changes);
+        var scanner=Scene(Scanner);
+        core.Post(scanner);
+        core.Step();
+        Assert.Same(scanner,core.Snapshot.Scene);
+        var clock=core.Snapshot.Clock;
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        core.Play();
+        core.Step();
+        Assert.NotEqual(clock,core.Snapshot.Clock);
+        core.Quiet();core.Step();
+        Assert.False(core.Snapshot.PortOpen);
+        core.Resume();
+        RunTo(NowMs()+100);
+        Assert.True(core.Snapshot.PortOpen);
+        fake.Silent=true;
+        RunTo(NowMs()+1000);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.False(core.Snapshot.PortOpen);
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(true,"fans: in the last 10 s: 250 pictures sent, 0 unchanged and not sent, 0 skipped for the lock, 0 failed, 0 reports discarded before a picture; slowest reply 0 ms; locked time per picture: mean 0 ms, longest 0 ms; longest wait for the lock 0 ms")]
+    [InlineData(false,"fans: in the last 10 s: 5 pictures sent, 245 unchanged and not sent, 0 skipped for the lock, 0 failed, 0 reports discarded before a picture; slowest reply 0 ms; locked time per picture: mean 0 ms, longest 0 ms; longest wait for the lock 0 ms")]
+    public void The_statistics_line_after_10_s(bool moving,string line)
+    {
+        var first=Take(moving?Scene(Scanner):Scene());
+        RunTo(first+9999);
+        Assert.DoesNotContain(Lines(),l=>l.StartsWith("fans: in the last"));
+        RunTo(first+10000);
+        Assert.Equal(1,LogCount(line));
+        Settled();
+    }
+
+    // Each reply takes 2 ms: a picture's unit is a 1 ms drain and five replies, 11 ms under the lock.
+    [Fact]
+    public void The_statistics_line_measures_replies_and_locked_time()
+    {
+        fake.Latency=TimeSpan.FromMilliseconds(2);
+        var first=Take(Scene(Scanner));
+        RunTo(first+10000);
+        Assert.Equal(1,LogCount("fans: in the last 10 s: 250 pictures sent, 0 unchanged and not sent, 0 skipped for the lock, 0 failed, 0 reports discarded before a picture; slowest reply 2 ms; locked time per picture: mean 11 ms, longest 11 ms; longest wait for the lock 0 ms"));
+        Settled();
+    }
+
+    [Fact]
+    public async Task Abort_from_another_thread_ends_a_blocked_read()
+    {
+        var first=Take(Scene(Scanner));
+        fake.HangRead=hang;fake.ReadEntered=entered;
+        To(first+40);
+        var stepping=Task.Run(()=>core.Step());
+        Assert.True(entered.Wait(Waits.RealTimeCap));
+        Assert.NotEqual(0L,core.BusySince);
+        core.Abort();
+        await stepping.WaitAsync(Waits.RealTimeCap);
+        fake.HangRead=null;
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.False(corsairLock.Held);
+        Assert.Equal(0L,core.BusySince);
+        Assert.Equal(1,LogCount("fans: a USB call was stuck; its handle was closed"));
+        core.Abort();
+        Assert.Equal(1,LogCount("fans: a USB call was stuck; its handle was closed"));
+        Assert.Equal(1,fake.Closes);
+        Settled();
+    }
+
+    [Fact]
+    public async Task Calls_return_while_a_step_is_blocked()
+    {
+        var first=Take(Scene(Scanner));
+        fake.HangRead=hang;fake.ReadEntered=entered;
+        To(first+40);
+        var stepping=Task.Run(()=>core.Step());
+        Assert.True(entered.Wait(Waits.RealTimeCap));
+        static void Quick(Action a)=>Assert.True(Task.Run(a).Wait(Waits.RealTimeCap));
+        Quick(()=>core.Post(Scene()));
+        Quick(()=>core.Allow("icue"));
+        Quick(()=>core.Quiet());
+        Quick(()=>core.Resume());
+        Quick(()=>core.Recheck());
+        Quick(()=>core.TakeOver());
+        Quick(()=>core.Play());
+        Quick(()=>_=core.Snapshot);
+        Task? done=null;
+        Quick(()=>done=core.LetGoAsync(TimeSpan.FromSeconds(1.5)));
+        Assert.False(done!.IsCompleted);
+        Assert.False(stepping.IsCompleted);
+        core.Abort();
+        await stepping.WaitAsync(Waits.RealTimeCap);
+        fake.HangRead=null;
+        core.Step();
+        Assert.True(done.IsCompleted);
+        Settled();
+    }
+
+    [Fact]
+    public void An_unexpected_exception_releases_the_lock()
+    {
+        var first=Take(Scene(Scanner));
+        To(first+40);
+        fake.ThrowOnRead=new InvalidOperationException("a read that went wrong");
+        Assert.Null(Record.Exception(()=>core.Step()));
+        Assert.False(corsairLock.Held);
+        Assert.Equal(corsairLock.Enters,corsairLock.Exits);
+        Assert.Equal(1,LogCount("fans: drain: port error (InvalidOperationException)"));
+        RunTo(first+10000);
+        Assert.Contains(Lines(),l=>l.StartsWith("fans: in the last 10 s: ")&&l.Contains(", 1 failed,"));
+        Settled();
+    }
+
+    [Fact]
+    public void Step_returns_the_wait_to_the_next_due_work()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(5),core.Step());                  // nobody allowed: idle
+        var first=Take();
+        Assert.Equal(TimeSpan.FromMilliseconds(40),At(first+40));            // unchanged: the next period
+        Assert.Equal(TimeSpan.FromMilliseconds(40),At(first+80));
+        core.Post(Scene(dark:true));
+        Assert.Equal(TimeSpan.FromMilliseconds(40),At(first+120));           // changed and sent: the next period too
+        Assert.Equal(2,fake.Pictures.Count);
+        Settled();
+    }
+}
