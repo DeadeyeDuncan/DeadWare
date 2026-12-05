@@ -24,7 +24,7 @@ public sealed class ZoneColorEntry
 public sealed class LightingSettings
 {
     // The lighting.json format this build writes. A file with a higher Version comes from a later DeadWare (after a rollback, say).
-    public const int CurrentVersion=5;
+    public const int CurrentVersion=6;
     public int Version {get;set;}=1;
     public bool LightsOn {get;set;}=true;
     public int Brightness {get;set;}=100;
@@ -41,6 +41,7 @@ public sealed class LightingSettings
     [JsonIgnore] public EverydaySettings Everyday {get;set;}=new();
     [JsonIgnore] public MouseSettings Mouse {get;set;}=new();
     [JsonIgnore] public HubSettings Hub {get;set;}=new();
+    [JsonIgnore] public FanSettings Fans {get;set;}=new();
     // Everyday and Mouse as JSON: written only while they differ from their defaults, so an untouched 0.21.0 file is written byte for byte as before.
     [JsonInclude,JsonPropertyName("Everyday"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     internal EverydaySettings? WrittenEveryday {get=>Everydays.IsDefault(Everyday)?null:Everyday;set=>Everyday=value??new();}
@@ -49,6 +50,9 @@ public sealed class LightingSettings
     // Hub as JSON: written only while it differs from its default, so a file whose hub switch was never turned on is written byte for byte as 0.22.0 wrote it.
     [JsonInclude,JsonPropertyName("Hub"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     internal HubSettings? WrittenHub {get=>Hubs.IsDefault(Hub)?null:Hub;set=>Hub=value??new();}
+    // Fans as JSON: written only while it differs from its default, so a file whose front fans were never touched is written byte for byte as 0.23.0 wrote it.
+    [JsonInclude,JsonPropertyName("Fans"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    internal FanSettings? WrittenFans {get=>DeadWare.Core.Fans.IsDefault(Fans)?null:Fans;set=>Fans=value??new();}
     // A shallow copy sharing every table, with the lights off: the engine paints it for lights-off without touching the saved settings.
     public LightingSettings WithLightsOff(){var s=(LightingSettings)MemberwiseClone();s.LightsOn=false;return s;}
 }
