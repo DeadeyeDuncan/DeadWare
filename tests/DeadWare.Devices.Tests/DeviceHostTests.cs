@@ -1748,7 +1748,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     static readonly string ApexKey=LightingKeys.Device("SERIAL-4",@"HID: \\?\HID#FAKE-1");
     static readonly string DramKey=LightingKeys.Device("SERIAL-1","I2C: FAKE-1");
     static readonly string MouseKey=AeroxIdentity.Key;   // lighting 4: the cable mouse is listed under its fixed key
-    static readonly string NodeKey=LightingKeys.Device("SERIAL-7",@"HID: \\?\HID#FAKE-4");
+    static readonly string NodeKey="nodepro";   // Lighting 6: the one Node Pro is listed under the fans' fixed key
     bool ApexShows(Rgb c){try{return LastLeds(Apex).All(x=>x==c);}catch(InvalidOperationException){return false;}}
     void DropApexMatrix()=>session.Controllers[Apex]=session.Controllers[Apex] with{Zones=session.Controllers[Apex].Zones.Select(z=>z with{Matrix=null}).ToList()};
     // Each preview frame whole, per-light colours included.

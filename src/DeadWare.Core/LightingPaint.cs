@@ -87,11 +87,12 @@ public static class LightingPaint
     // A null view, as a damaged state over the pipe could hold, is skipped as the window's other view code does. Lighting 3b: an effect layer
     // of some strength over at least one light moves too (its list null is every light).
     public static bool Animating(LightingSettings s,IEnumerable<DeviceView?> devices)=>
-        s.LightsOn&&(EffectRunning(s)||devices.Any(v=>v is not null&&v.Kind==PaintKind.Direct&&(DeviceModes.Animated(v.LightingMode?.Kind)&&v.ModeProblem is null||v.Layers is{} l&&l.Any(x=>x is not null&&x.Kind==DeviceLayers.Effect&&x.Strength>0&&x.Lights is null or{Count:>0}))));
+        s.LightsOn&&(EffectRunning(s)||devices.Any(v=>v is not null&&(v.Fans==FanRoutes.Driven||v.Kind==PaintKind.Direct&&(DeviceModes.Animated(v.LightingMode?.Kind)&&v.ModeProblem is null||v.Layers is{} l&&l.Any(x=>x is not null&&x.Kind==DeviceLayers.Effect&&x.Strength>0&&x.Lights is null or{Count:>0})))));
     // Lighting 3b: the host's frames carry lights the state's colours don't (painted keys and layers), so the window draws them although
-    // nothing moves: lights on and some painted device with painted keys or layers.
+    // nothing moves: lights on and some painted device with painted keys or layers. Lighting 6: also a driven fans view, lights on or off, so
+    // a dark frame clears the rings.
     public static bool ShowsLights(LightingSettings s,IEnumerable<DeviceView?> devices)=>
-        s.LightsOn&&devices.Any(v=>v is not null&&v.Kind==PaintKind.Direct&&(v.Paint is{Count:>0}||v.Layers is{Count:>0}));
+        devices.Any(v=>v is not null&&v.Fans==FanRoutes.Driven)||s.LightsOn&&devices.Any(v=>v is not null&&v.Kind==PaintKind.Direct&&(v.Paint is{Count:>0}||v.Layers is{Count:>0}));
     public static bool EffectRunning(LightingSettings settings)=>settings.LightsOn&&LightingEffects.KindOf(settings.Effect.Kind)!=EffectKind.Static;
     // The zone's colour before brightness: its static colour, unless an effect is selected and the zone's device is placed with a point for the zone.
     public static Rgb ZoneShown(LightingSettings settings,LightingDevice device,LightingZone zone,double tMs)

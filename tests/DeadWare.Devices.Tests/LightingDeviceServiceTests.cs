@@ -23,7 +23,7 @@ public sealed class LightingDeviceServiceTests : IDisposable
     {
         Assert.Equal(8,svc.Devices.Count);
         Assert.Equal(LightingKeys.Device("SERIAL-1","I2C: FAKE-1"),svc.Devices[0].Key);
-        Assert.Equal(LightingKeys.Device("SERIAL-7",@"HID: \\?\HID#FAKE-4"),svc.Devices[6].Key);
+        Assert.Equal("nodepro",svc.Devices[6].Key);   // Lighting 6: the one Node Pro is listed under the fans' fixed key
         Assert.False(svc.Rescan());
     }
     [Fact] public void Direct_device_switches_mode_once_then_only_updates_leds()
@@ -646,5 +646,105 @@ public sealed class LightingDeviceServiceTests : IDisposable
         var s=WithMouse(receiver:true,listCable:false);
         for(var k=0;k<10;k++){s.Paint(MouseColour("#123456"));Ms(500);}   // past the 400 ms refresh each time
         Assert.Equal(5,fake.Writes.Count);
+    }
+
+    // Lighting 6, Task 11: the front fans as an own device beside the mouse and the hub.
+    const string OpenRgbNodeKey=@"SERIAL-7|HID: \\?\HID#FAKE-4";
+    DeviceView FansView()=>svc.Views(new LightingSettings()).Single(v=>v.Key=="nodepro");
+    [Fact] public void One_node_pro_is_listed_under_nodepro()
+    {
+        Assert.Equal(OpenRgbNodeKey,svc.FansOldKey);Assert.False(svc.TwoNodes);
+        var d=Assert.Single(svc.Devices,x=>x.Key=="nodepro");
+        Assert.Equal("Corsair Lighting Node Pro",d.Name);
+        Assert.DoesNotContain(svc.Devices,x=>x.Key==OpenRgbNodeKey);
+        Assert.Equal("openrgb",FansView().Fans);
+        Assert.False(svc.OpenRgbListsFans);
+        Assert.Null(svc.FansDriving);
+    }
+    [Fact] public void Two_node_pros_are_not_rekeyed()
+    {
+        var c=session.Controllers[IndexOf(Node)];
+        session.Controllers=session.Controllers.Append(c with{Index=session.Controllers.Count,Serial="SERIAL-70"}).ToList();
+        svc.Rescan();
+        Assert.True(svc.TwoNodes);Assert.Null(svc.FansOldKey);
+        Assert.DoesNotContain(svc.Devices,x=>x.Key=="nodepro");
+        Assert.Equal([OpenRgbNodeKey,LightingKeys.Device("SERIAL-70",c.Location)],svc.Devices.Where(x=>x.Name=="Corsair Lighting Node Pro").Select(x=>x.Key).ToArray());
+        Assert.Null(FansViewOrNull());
+    }
+    DeviceView? FansViewOrNull()=>svc.Views(new LightingSettings()).SingleOrDefault(v=>v.Key=="nodepro");
+    [Fact] public void In_mode_driven_openrgbs_copy_is_left_out()
+    {
+        svc.FansDriving=false;svc.Rescan();
+        var d=Assert.Single(svc.Devices,x=>x.Name=="Corsair Lighting Node Pro");
+        Assert.Equal("nodepro",d.Key);
+        Assert.Equal(8,svc.Devices.Count);
+        Assert.Equal(["Direct"],d.Modes.ToArray());
+        var z=Assert.Single(d.Zones);Assert.Equal(48,z.LedCount);
+        Assert.Equal("own",FansView().Fans);
+        Assert.True(svc.OpenRgbListsFans);
+        Assert.Equal(OpenRgbNodeKey,svc.FansOldKey);
+        svc.FansDriving=true;
+        Assert.Equal("driven",FansView().Fans);
+        svc.Rescan();
+        Assert.Equal("driven",FansView().Fans);
+    }
+    [Fact] public void The_fans_are_never_painted_from_the_loop()
+    {
+        var node=IndexOf(Node);var s=Wave();
+        svc.FansDriving=true;svc.Paint(s);Ms(500);svc.Paint(s);                 // between the switch and the next rescan: OpenRGB's index is still known
+        Assert.DoesNotContain(session.Leds,l=>l.Index==node);
+        Assert.DoesNotContain(session.Modes,m=>m.Index==node);
+        svc.Rescan();Ms(500);svc.Paint(s);Ms(500);svc.Paint(s);                 // and after it
+        Assert.DoesNotContain(session.Leds,l=>l.Index==node);
+        Assert.DoesNotContain(session.Modes,m=>m.Index==node);
+        Assert.NotEmpty(session.Leds);                                          // the other devices were painted
+    }
+    [Fact] public void No_resize_for_the_helpers_listing()
+    {
+        var node=IndexOf(Node);
+        session.SizeZone(node,0,0);
+        var fresh=new LightingDeviceService(session,time,log){FansDriving=false};
+        fresh.Rescan();
+        Assert.Equal([(node,0,48)],session.Resizes.ToArray());                 // OpenRGB's copy only, once
+        Assert.Equal(48,Assert.Single(Assert.Single(fresh.Devices,d=>d.Key=="nodepro").Zones).LedCount);
+        fresh.Rescan();
+        Assert.Single(session.Resizes);
+    }
+    [Fact] public void The_preview_leaves_the_fans_to_the_host()
+    {
+        var s=new LightingSettings();
+        foreach(bool? mode in new bool?[]{null,false,true})
+        {
+            svc.FansDriving=mode;svc.Rescan();
+            Assert.DoesNotContain("nodepro",svc.PreviewLights(s,0)?.Keys??new Dictionary<string,string>().Keys);
+        }
+    }
+    [Fact] public void Driven_fans_have_a_zone_preview_and_fans_on_their_own_have_none()
+    {
+        var s=new LightingSettings{DefaultColor="#102030"};
+        svc.FansDriving=true;svc.Rescan();
+        Assert.Contains("nodepro#0",svc.Preview(s,0).Keys);
+        svc.FansDriving=false;
+        Assert.DoesNotContain("nodepro#0",svc.Preview(s,0).Keys);
+        svc.Rescan();
+        Assert.DoesNotContain("nodepro#0",svc.Preview(s,0).Keys);
+    }
+    [Fact] public void A_rescan_after_reset_forgets_openrgb_listing_the_fans()
+    {
+        svc.FansDriving=false;svc.Rescan();
+        Assert.True(svc.OpenRgbListsFans);
+        svc.Reset();
+        Assert.False(svc.OpenRgbListsFans);
+        svc.Rescan();
+        Assert.True(svc.OpenRgbListsFans);
+    }
+    [Fact] public void A_change_of_the_fans_route_changes_the_shape()
+    {
+        svc.FansDriving=false;
+        Assert.True(svc.Rescan());Assert.False(svc.Rescan());
+        svc.FansDriving=true;
+        Assert.True(svc.Rescan());Assert.False(svc.Rescan());
+        svc.FansDriving=null;
+        Assert.True(svc.Rescan());
     }
 }
