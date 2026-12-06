@@ -158,7 +158,10 @@ internal sealed class LightingDeviceService
             foreach(var k in applied.Keys.Where(k=>!idx.ContainsKey(k)).ToList()) applied.Remove(k);
             foreach(var k in activeMode.Keys.Where(k=>!idx.ContainsKey(k)).ToList()) activeMode.Remove(k);
             foreach(var k in lastError.Keys.Where(k=>!idx.ContainsKey(k)).ToList()) lastError.Remove(k);
-            foreach(var k in modeProblem.Keys.Where(k=>!idx.ContainsKey(k)).ToList()) modeProblem.Remove(k);
+            // Kept for every listed device, not only those with an OpenRGB index: the receiver mouse has none, and pruning it here would
+            // log its mode problem again after every rescan.
+            var listed=next.Select(d=>d.Key).ToHashSet();
+            foreach(var k in modeProblem.Keys.Where(k=>!listed.Contains(k)).ToList()) modeProblem.Remove(k);
             directSet.RemoveWhere(k=>!idx.ContainsKey(k));
             foreach(var k in skipped.Keys.Where(k=>!idx.ContainsKey(k)).ToList()) skipped.Remove(k);
             return oldShape!=Shape(next.Select(d=>(d.Key,idx.TryGetValue(d.Key,out var i)?i:-1,d.Zones,d.LedNames)),route,hubShape);
