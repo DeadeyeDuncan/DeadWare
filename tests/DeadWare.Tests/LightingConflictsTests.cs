@@ -70,6 +70,18 @@ public class LightingConflictsTests
         // It runs all the time on many PCs and so always shows in Settings: plain words, nothing about a driver this release doesn't have.
         Assert.Equal("The Corsair service, Corsair.Service.exe, is running. It doesn't block lighting.",c.Description);
     }
+    // Lighting 6: the Corsair-named programs the conflicts do not already name, shown to the owner as a warning only.
+    [Theory]
+    [InlineData("iCUE.exe")][InlineData("iCUE Launcher.exe")][InlineData("CorsairDeviceControlService.exe")][InlineData("CorsairDeviceListerService.exe")][InlineData("Corsair.Service.exe")][InlineData("Notepad")]
+    public void Corsair_named_programs_left_out(string name)=>Assert.Empty(LightingConflicts.CorsairNamed([new(1,name,null)]));
+    [Theory]
+    [InlineData("CorsairCpuIdService.exe","CorsairCpuIdService")][InlineData("iCUEUpdateService.exe","iCUEUpdateService")][InlineData("corsairhid.exe","corsairhid")][InlineData("ICUEHELPER","ICUEHELPER")]
+    public void Corsair_named_programs(string name,string expected)=>Assert.Equal([expected],LightingConflicts.CorsairNamed([new(1,name,null)]));
+    [Fact] public void Corsair_names_are_distinct_and_in_ordinal_order()
+    {
+        var r=LightingConflicts.CorsairNamed([new(1,"iCUEUpdateService",null),new(2,"corsairhid.exe",null),new(3,"iCUEUpdateService.exe",null),new(4,"CorsairCpuIdService",null),new(5,"iCUE",null)]);
+        Assert.Equal(["CorsairCpuIdService","corsairhid","iCUEUpdateService"],r);
+    }
     // Task 4: paths are read with limited query access (QueryFullProcessImageName), which works across elevation, unlike MainModule: a
     // DeadLight running as administrator is still recognised by a scan without administrator rights.
     [Fact] public void Image_path_reader_reads_this_process()

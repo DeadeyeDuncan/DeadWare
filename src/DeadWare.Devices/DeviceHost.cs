@@ -5,7 +5,10 @@ namespace DeadWare.Devices;
 internal sealed record HostOptions(string OpenRgbPath,string ConfigDir,string LightingPath,string LogDir,bool Startup,string Sid,int Session);
 
 // ended (fix wave 4, A): the engine's last exited OpenRGB, never counted as another one; endedListed: Windows still lists it.
-internal interface IConflictScanner { IReadOnlyList<LightingConflict> Scan(int? ownOpenRgbPid,(int Id,DateTime Started)? ended,out bool endedListed); }
+internal interface IConflictScanner { IReadOnlyList<LightingConflict> Scan(int? ownOpenRgbPid,(int Id,DateTime Started)? ended,out bool endedListed);
+    // Lighting 6: the Corsair-named programs of the last Scan, shown as a warning only.
+    IReadOnlyList<string> CorsairNames=>[];
+}
 
 // Orchestrates the host: settings, conflict gate, OpenRGB engine, device painting and the window's requests.
 // Concurrency: two locks. gate guards every touch of settings, the device service, the session flag, the status and the preview state;
