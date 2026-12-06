@@ -57,6 +57,9 @@ public sealed class UsageMinuteFolder
     private DateTimeOffset? previousTimestamp;
     private double previousInterval = 1;
     private bool broken, intervalChanged, captureGap, hasBaseline;
+    // Set when continuity is lost: the next folded sample only re-establishes byte baselines, so the minute it lands in
+    // loses the traffic that sample would have carried and must be marked discontinuous.
+    private bool restarted;
     private string segment = NewSegment(), minuteSegment = "";
 
     private static string NewSegment() => Guid.NewGuid().ToString("N");
@@ -78,9 +81,16 @@ public sealed class UsageMinuteFolder
     /// <summary>Marks the open minute as discontinuous and starts a new segment for later samples.</summary>
     public void Break()
     {
-        broken = true; segment = NewSegment();
+        broken = true;
+        Restart();
+    }
+
+    private void Restart()
+    {
+        segment = NewSegment();
         previousSeconds = null; previousTimestamp = null;
         baselines = new(); hasBaseline = false;
+        restarted = true;
     }
 
     /// <summary>Folds one publication with a single GPU whose value prefix and stored key are the same identifier.</summary>
@@ -96,18 +106,29 @@ public sealed class UsageMinuteFolder
         if (!double.IsFinite(sample.MonotonicSeconds)) { Break(); return null; }
         if (previousSeconds is { } last && sample.MonotonicSeconds <= last) return null;
         double sampleInterval = PollingPolicy.Normalize(sample.PollingIntervalSeconds);
+        DateTimeOffset? gapStart = null;
         if (previousSeconds is { } before && previousTimestamp is { } beforeStamp &&
             (sample.MonotonicSeconds - before > Math.Max(5, Math.Max(previousInterval, sampleInterval) + 3) ||
-             Math.Abs((sample.Timestamp - beforeStamp).TotalSeconds - (sample.MonotonicSeconds - before)) > 3)) Break();
+             Math.Abs((sample.Timestamp - beforeStamp).TotalSeconds - (sample.MonotonicSeconds - before)) > 3))
+        {
+            // When the next expected sample would still have fallen inside the open minute, the gap began there.
+            gapStart = beforeStamp.AddSeconds(previousInterval);
+            Restart();
+        }
 
         var current = UsageMetrics.Floor(sample.Timestamp);
         UsageMinuteBatch? closed = null;
         if (minute is { } open && current != open)
         {
+            // A wall clock that stepped back closes the open minute as discontinuous. After a gap, the open minute is
+            // discontinuous only if the gap began inside it; otherwise the gap belongs to the minute this sample opens.
             if (current < open) Break();
+            else if (gapStart is { } started && started < open.AddMinutes(1)) broken = true;
             closed = Close();
         }
+        else if (gapStart is not null) broken = true;
         if (minute is null) { minute = current; minuteSegment = segment; }
+        if (restarted) { broken = true; restarted = false; }
 
         if (interval is { } known && known != sampleInterval) intervalChanged = true;
         interval = sampleInterval;

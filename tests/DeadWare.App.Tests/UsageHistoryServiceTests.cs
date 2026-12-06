@@ -58,6 +58,23 @@ public class UsageHistoryServiceTests
     }
 
     [Fact]
+    public async Task The_minute_ended_by_a_pause_and_resume_is_announced_like_every_other()
+    {
+        using var fixture = new Fixture(); var service = new UsageHistoryService(fixture.Path, "tablet");
+        var closed = new System.Collections.Concurrent.ConcurrentQueue<UsageMinuteBatch>();
+        service.MinuteClosed += closed.Enqueue;
+        service.Start();
+        for (int i = 0; i < 10; i++) service.TryRecord(Reading(Start.AddSeconds(i), i));
+        service.Configure(false);
+        service.Configure(true);
+        for (int i = 20; i < 61; i++) service.TryRecord(Reading(Start.AddSeconds(i), i));
+        await service.StopAsync();
+        // The minute flushed at the resume, the same minute after it, and the minute Quit flushes.
+        Assert.Equal([Start, Start, Start.AddMinutes(1)], closed.Select(batch => batch.Minute));
+        Assert.Equal(10, closed.First().Metrics.First(row => row.Metric == UsageMetrics.Cpu).Samples);
+    }
+
+    [Fact]
     public async Task Queue_loss_leaves_the_minute_incomplete_and_counts_the_drop()
     {
         using var fixture = new Fixture(); var service = new UsageHistoryService(fixture.Path, "tablet");

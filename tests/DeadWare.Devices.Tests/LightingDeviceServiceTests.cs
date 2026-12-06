@@ -641,6 +641,16 @@ public sealed class LightingDeviceServiceTests : IDisposable
         Assert.Equal(5,fake.Writes.Count);
         Assert.Single(session.Leds,l=>l.Index==stale);
     }
+    // The receiver mouse has no OpenRGB index; a rescan must not forget that its mode problem was logged.
+    [Fact] public void A_saved_mode_the_receiver_mouse_cant_run_is_logged_once_across_rescans()
+    {
+        var s=WithMouse(receiver:true,listCable:false);
+        var settings=MouseColour("#123456");
+        settings.Devices[AeroxIdentity.Key]=new DeviceTuning{Mode=new DeviceMode{Kind="breathing"}};
+        for(var k=0;k<3;k++){s.Paint(settings);Ms(500);s.Rescan();}
+        var logged=Lines(File.ReadAllText(Path.Combine(dir,"devices.log")),"can't run on "+AeroxIdentity.ReceiverName);
+        Assert.Single(logged);
+    }
     [Fact] public void An_unchanged_colour_is_not_resent_to_the_receiver()
     {
         var s=WithMouse(receiver:true,listCable:false);
