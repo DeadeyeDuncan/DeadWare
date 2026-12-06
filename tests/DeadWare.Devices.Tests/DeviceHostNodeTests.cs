@@ -704,4 +704,820 @@ public sealed partial class DeviceHostTests
         Assert.Equal(1,LogCount("fans settings copied to nodepro"));
         Assert.Equal("#445566",h.State.Devices.Single(d=>d.Key=="nodepro").Zones[0].Color);
     }
+
+    // ---- Lighting 6, Task 13: setFanMode and the fans' take-over (design 6.3, 6.4, 6.8), the effect, colour, stored-choice and play requests.
+    const string FansStartedLine="fans mode change: OpenRGB started without the fans",FansStoppedLine="fans mode change: OpenRGB stopped",
+        FansSlowLine="fans hand-back is taking longer than 1.5 s",FansSettledOn="fans mode settled: openrgb -> driven";
+    const string CantTake="DeadWare can't take the front fans yet: ",SeeBelow=". See below for what to do, then try again.";
+
+    // OpenRGB lists the box only when it was launched with the box's detector on, as 1.0rc3 does.
+    void NodeFollowsDetector(HubDetector detector)
+    {
+        var with=session.Controllers;
+        var without=with.Where(c=>c.Name!=NodePro).Select((c,i)=>c with{Index=i}).ToList();
+        Volatile.Write(ref beforeLaunch,()=>session.Controllers=detector.NodeOn?with:without);
+    }
+    // A host with FakeNode (seen through wrap when given) and a detector, started; OpenRGB lists the box only when launched with its detector on.
+    (DeviceHost H,FakeNode Node,HubDetector Detector) FansHost(Func<FakeNode,INode>? wrap=null,FakeSignals? signals=null,string configDir="",IHub? hub=null)
+    {
+        var node=new FakeNode();
+        var detector=new HubDetector();
+        NodeFollowsDetector(detector);
+        var h=Build(node:wrap is null?node:wrap(node),detector:detector,signals:signals,input:signals is null?null:new FakeInput(),configDir:configDir,hub:hub);
+        Start(h);
+        return (h,node,detector);
+    }
+    async Task FansOn(DeviceHost h)
+    {
+        await Until(()=>h.State.Status==HostStatus.Running);
+        Assert.True((await Send(h,new SetFanModeRequest("driven"))).Ok);
+    }
+    // Saved driven, held and driving.
+    async Task<(DeviceHost H,FakeNode Node,HubDetector Detector)> DrivenFans(FakeSignals? signals=null,string configDir="")
+    {
+        var r=FansHost(signals:signals,configDir:configDir);
+        await Until(()=>r.H.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(r.Node));
+        r.Node.Drive();
+        await AdvanceUntil(()=>r.H.State.Fans?.State=="driving");
+        return r;
+    }
+    // What reached the fans, in order, with whether the newest fake OpenRGB still ran: takeOver, resume and allow.
+    sealed class Noted(FakeNode inner,List<Ev> events,Func<bool> running):INode
+    {
+        void Note(Ev e){lock(events)events.Add(e);}
+        public void Post(FanScene scene)=>inner.Post(scene);
+        public void Allow(string? forbidden,string? detail=null){Note(new("allow",Reason:forbidden,Running:running()));inner.Allow(forbidden,detail);}
+        public void Quiet()=>inner.Quiet();
+        public void Resume(){Note(new("resume",Running:running()));inner.Resume();}
+        public void Recheck()=>inner.Recheck();
+        public void TakeOver(){Note(new("takeOver",Running:running()));inner.TakeOver();}
+        public void Play()=>inner.Play();
+        public int Count()=>inner.Count();
+        public Task LetGoAsync(TimeSpan left)=>inner.LetGoAsync(left);
+        public NodeSnapshot Snapshot=>inner.Snapshot;
+        public event Action? Changed{add=>inner.Changed+=value;remove=>inner.Changed-=value;}
+    }
+    // A fans host whose conflict scan the test writes (a scan that fails, or one that notes the scanning thread).
+    DeviceHost BuildNodeScanned(INode node,Func<int?,IReadOnlyList<LightingConflict>> scan)
+    {
+        var engine=new OpenRgbEngine(exe,@"C:\cfg\openrgb",runner,(_,_)=>Task.FromResult(true),time,log);
+        built=engine;
+        var options=new HostOptions(exe,"",lightingPath,Path.Combine(dir,"logs"),false,"S-1-5-21-1",1);
+        return host=new DeviceHost(options,new LightingStore(lightingPath),engine,()=>session,new Scanner(scan),time,log,node:node,detector:new HubDetector());
+    }
+
+    // Design 6.3: judged from the last scan and the host's facts, never a fresh scan; the reasons in the red line's words.
+    [Theory]
+    [InlineData("icue")]
+    [InlineData("corsair")]
+    [InlineData("noBox")]
+    [InlineData("twoBoxes")]
+    [InlineData("blocked")]
+    [InlineData("version7")]
+    [InlineData("noLock")]
+    [InlineData("suspended")]
+    public async Task Set_fan_mode_driven_is_refused_with_its_reasons(string why)
+    {
+        var signals=new FakeSignals();
+        DeviceHost h;FakeNode node;
+        if(why=="blocked")
+        {
+            node=new FakeNode();
+            h=BuildNodeScanned(node,_=>{Interlocked.Increment(ref scans);throw new InvalidOperationException("scan broke");});Start(h);
+            await Until(()=>h.State.Status==HostStatus.Blocked);
+        }
+        else
+        {
+            if(why=="noBox") Unlisted();
+            if(why=="twoBoxes") AddDevice("SERIAL-9",NodePro,1);
+            if(why=="version7") File.WriteAllText(lightingPath,"{\"Version\":7}");
+            (h,node,_)=FansHost(signals:signals);
+            await Until(()=>h.State.Status==HostStatus.Running);
+            if(why=="icue"){lock(conflicts)conflicts.Add(ICue);await AdvanceUntil(()=>h.State.Status==HostStatus.Blocked);}
+            if(why=="corsair")
+            {
+                builtScanner!.Names=["CorsairCpuIdService"];
+                var n=Volatile.Read(ref scans);
+                await AdvanceUntil(()=>Volatile.Read(ref scans)>=n+2);
+            }
+            if(why=="suspended") signals.Suspend();
+            if(why=="noLock") node.Snapshot=node.Snapshot with{State="letGo",Reason="noLock"};
+        }
+        var reply=await Send(h,new SetFanModeRequest("driven"));
+        Assert.False(reply.Ok);
+        var expected=why switch
+        {
+            "icue"=>CantTake+"iCUE is running"+SeeBelow,
+            "corsair"=>CantTake+"a Corsair program is running (CorsairCpuIdService)"+SeeBelow,
+            "noBox"=>CantTake+"the fans' box was not found"+SeeBelow,
+            "twoBoxes"=>CantTake+"this PC has more than one Lighting Node Pro"+SeeBelow,
+            "blocked"=>CantTake+"lighting is not running"+SeeBelow,
+            "version7"=>CantTake+"DeadWare can't save its lighting settings"+SeeBelow,
+            "noLock"=>CantTake+"DeadWare can't use the lock Corsair programs share"+SeeBelow,
+            _=>"hub busy",
+        };
+        Assert.Equal(expected,reply.Error);
+        Assert.Equal("off",h.State.Fans!.State);
+        Assert.Equal(0,node.TakeOvers);
+        if(why!="suspended") Assert.Single(LogLines("fans mode change refused: "+expected));
+    }
+
+    // Ruling P11, the take-over's own count: in mode openrgb OpenRGB lists one box, so the request is accepted; the Scan step's count of the boxes
+    // Windows lists (two) ends it with the same reason. Here after a switch-off, so the mode was driven before.
+    [Fact]
+    public async Task A_second_box_seen_by_the_take_overs_own_count_ends_it()
+    {
+        SaveFans();
+        var (h,node,detector)=await DrivenFans();
+        Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+        await AdvanceUntil(()=>h.State.Fans?.State=="off"&&NodeLaunches().Count==2);
+        node.Boxes=2;
+        Assert.True((await Send(h,new SetFanModeRequest("driven"))).Ok);
+        await AdvanceUntil(()=>h.State.Fans?.Problem=="twoBoxes");
+        Assert.Equal("off",h.State.Fans!.State);
+        Assert.Single(LogLines("fans take-over interrupted: this PC has more than one Lighting Node Pro"));
+        Assert.Equal(0,node.TakeOvers);
+        await RunFor(TimeSpan.FromSeconds(6),DeviceHost.Tick);
+        Assert.Equal(2,runner.Count);
+        Assert.False(runner.At(1).Killed);
+        Assert.True(detector.NodeOn);
+    }
+
+    // Design 6.8: one change at a time; the hub's take-over refuses the fans' switch both ways.
+    [Fact]
+    public async Task Set_fan_mode_is_refused_while_the_hubs_change_runs()
+    {
+        UseOwnerRig();
+        var hub=new FakeHub();var node=new FakeNode();
+        var h=Build(hub:hub,node:node,detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        PlaceReading(hub);
+        Assert.True((await Send(h,new SetHubModeRequest("driven",hub.Snapshot.Read))).Ok);
+        Assert.Equal("switching",h.State.Hub!.State);
+        Assert.Equal("hub busy",(await Send(h,new SetFanModeRequest("driven"))).Error);
+        Assert.Equal("hub busy",(await Send(h,new SetFanModeRequest("openrgb"))).Error);
+        Assert.Equal("off",h.State.Fans!.State);
+        Assert.Equal(0,node.TakeOvers);
+    }
+
+    [Fact]
+    public async Task Set_hub_mode_and_read_hub_are_refused_while_the_fans_change_runs()
+    {
+        UseOwnerRig();
+        var hub=new FakeHub();var node=new FakeNode();
+        var h=Build(hub:hub,node:node,detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        PlaceReading(hub);
+        Assert.True((await Send(h,new SetFanModeRequest("driven"))).Ok);
+        Assert.Equal("switching",h.State.Fans!.State);
+        Assert.Equal("hub busy",(await Send(h,new SetHubModeRequest("driven",hub.Snapshot.Read))).Error);
+        Assert.Equal("hub busy",(await Send(h,new ReadHubRequest())).Error);
+        Assert.Equal(0,hub.ReadingRequests);
+        Assert.Equal("off",h.State.Hub!.State);
+    }
+
+    // Design 6.3 (ruling of 2026-11-28, third round): a store a moment ago is no reason to refuse; the take-over's take declares at once.
+    [Fact]
+    public async Task A_switch_on_a_moment_after_a_switch_off_is_accepted()
+    {
+        SaveFans();
+        var (h,node,_)=await DrivenFans();
+        Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+        // The switch-off's full hand-back stored a moment ago; OpenRGB is back, listing the box.
+        await AdvanceUntil(()=>h.State.Fans?.State=="off"&&h.State.Status==HostStatus.Running&&h.State.Devices.Any(d=>d.Key=="nodepro"));
+        Assert.True((await Send(h,new SetFanModeRequest("driven"))).Ok);
+        Assert.Equal("switching",h.State.Fans!.State);
+        await AdvanceUntil(()=>node.TakeOvers==1);
+    }
+
+    // A request runs synchronously on the thread that sends it, so a scan on that thread during the call is a scan by the request.
+    [Fact]
+    public async Task Fan_requests_never_scan()
+    {
+        var node=new FakeNode();
+        var asking=-1;var scannedAsking=0;
+        var h=BuildNodeScanned(node,pid=>
+        {
+            Interlocked.Increment(ref scans);
+            if(Volatile.Read(ref asking)==Environment.CurrentManagedThreadId) Interlocked.Increment(ref scannedAsking);
+            return LightingConflicts.Find(runner.Live(),pid).ToList();
+        });
+        Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        Reply Ask(HostMessage m)
+        {
+            Volatile.Write(ref asking,Environment.CurrentManagedThreadId);
+            try{var t=h.HandleAsync(m);Assert.True(t.IsCompleted);return Assert.IsType<Reply>(t.Result);}
+            finally{Volatile.Write(ref asking,-1);}
+        }
+        var before=Volatile.Read(ref scans);
+        Assert.Equal("bad fan mode",Ask(new SetFanModeRequest("stopped")).Error);
+        Assert.True(Ask(new SetFanEffectRequest("gears",new(){["n"]="3"})).Ok);
+        Assert.True(Ask(new SetFanColorRequest(0,"#112233")).Ok);
+        Assert.True(Ask(new SetFanStoredRequest("rainbow")).Ok);
+        Assert.Equal("fans not playing",Ask(new PlayFansRequest()).Error);
+        Assert.True(Ask(new SetFanModeRequest("driven")).Ok);
+        Assert.Equal("hub busy",Ask(new SetFanModeRequest("openrgb")).Error);
+        Assert.Equal(0,Volatile.Read(ref scannedAsking));
+        Assert.Equal(before,Volatile.Read(ref scans));
+    }
+
+    // Ruling P9: the take waits, at most GoneLimit (10 s) from the stop, until the stopped OpenRGB is no longer listed. Gone at 4 s: the take follows.
+    // Still listed at 10 s: a back-out with openRgbHasIt, which neither runs nor spends the stale-detector restart.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_take_waits_for_the_stopped_OpenRGB_to_go(bool goes)
+    {
+        var (h,node,detector)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        runner.At(0).StaysListed=true;
+        try
+        {
+            await FansOn(h);
+            await AdvanceUntil(()=>LogLines(FansStoppedLine).Length==1);
+            var stopped=time.GetUtcNow();
+            Assert.True(runner.At(0).HasExited);
+            if(goes)
+            {
+                await AdvanceUntil(()=>time.GetUtcNow()-stopped>=TimeSpan.FromSeconds(4));
+                Assert.DoesNotContain(node.Allows,a=>a.Reason is null);
+                Assert.Equal("switching",h.State.Fans!.State);
+                Assert.Null(h.State.Fans.Problem);
+                runner.At(0).StaysListed=false;
+                await AdvanceUntil(()=>Allowed(node));
+                Assert.InRange(time.GetUtcNow()-stopped,TimeSpan.FromSeconds(4),TimeSpan.FromSeconds(5));
+                node.Drive();
+                await AdvanceUntil(()=>LogLines(FansStartedLine).Length==1&&runner.Count==2);
+                Assert.Empty(LogLines("fans take-over interrupted"));
+            }
+            else
+            {
+                await AdvanceUntil(()=>h.State.Fans?.Problem=="openRgbHasIt");
+                Assert.InRange(time.GetUtcNow()-stopped,TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(12));
+                Assert.DoesNotContain(node.Allows,a=>a.Reason is null);
+                Assert.Single(LogLines("fans take-over interrupted: OpenRGB still has the fans"));
+                Assert.Empty(LogLines("OpenRGB still has the fans: restarting it without"));
+                Assert.DoesNotContain(node.Allows,a=>a.Detail=="restartSpent");
+                Assert.Equal(1,runner.Count);
+                Assert.DoesNotContain("\"Fans\"",FileText());
+            }
+        }
+        finally{runner.At(0).StaysListed=false;}
+        if(!goes)
+        {
+            await AdvanceUntil(()=>runner.Count==2&&h.State.Status==HostStatus.Running);
+            Assert.True(NodeLaunches()[^1].Node);
+            Assert.True(detector.NodeOn);
+        }
+    }
+
+    // Design 6.3 and the binding fact of Task 12: OpenRGB has exited and the worker was told TakeOver (then Resume) before the first Allow(null), so
+    // the take-over's declaration is exempt from the minute; OpenRGB starts again without the box only after the fake drives.
+    [Fact]
+    public async Task A_take_over_stops_OpenRGB_before_the_take_and_starts_it_without_the_fans()
+    {
+        var events=new List<Ev>();
+        var (h,node,_)=FansHost(wrap:f=>new Noted(f,events,NewestRuns));
+        var states=Recorded(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        var from=Copy(states).Count;
+        await FansOn(h);
+        await AdvanceUntil(()=>Allowed(node));
+        Assert.True(runner.At(0).HasExited);
+        var seen=Copy(events);
+        var allowed=seen.FindIndex(e=>e.Kind=="allow"&&e.Reason is null);
+        Assert.False(seen[allowed].Running);
+        Assert.Equal(1,seen.Count(e=>e.Kind=="takeOver"));
+        Assert.Equal(1,seen.Count(e=>e.Kind=="resume"));
+        Assert.InRange(seen.FindIndex(e=>e.Kind=="takeOver"),0,allowed-1);
+        Assert.InRange(seen.FindIndex(e=>e.Kind=="resume"),0,allowed-1);
+        Assert.Equal(1,node.TakeOvers);
+        Assert.Equal(1,node.Resumes);
+        await RunFor(TimeSpan.FromSeconds(6),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        Assert.Equal("switching",h.State.Fans!.State);
+        node.Drive();
+        await AdvanceUntil(()=>NodeLaunches().Count==2);
+        Assert.Equal([true,false],NodeLaunches().Select(l=>l.Node).ToArray());
+        await AdvanceUntil(()=>h.State.Fans?.State=="driving");
+        var shown=Copy(states).Skip(from).Select(s=>s.Fans!.State).ToList();
+        var other=shown.FindIndex(s=>s!="switching");
+        Assert.True(other>0);
+        Assert.Equal("driving",shown[other]);
+        Assert.Single(LogLines(FansStartedLine));
+        Assert.Null(LastAllow(node).Reason);
+    }
+
+    // A worker that does not hold the box shows each forbid it applies as a let-go; the forbid of the StopOpenRgb turn may show only after the stop.
+    // That is no answer of the worker's: the take goes on.
+    [Fact]
+    public async Task A_forbid_the_worker_shows_late_is_no_answer_in_the_take()
+    {
+        var (h,node,_)=FansHost();
+        await FansOn(h);
+        await AdvanceUntil(()=>LogLines(FansStoppedLine).Length==1);
+        node.Snapshot=node.Snapshot with{State="letGo",Reason="openRgbHasIt"};
+        node.Raise();
+        await AdvanceUntil(()=>Allowed(node));
+        await RunFor(TimeSpan.FromSeconds(2),DeviceHost.Tick);
+        Assert.Equal("switching",h.State.Fans!.State);
+        Assert.Null(h.State.Fans.Problem);
+        node.Drive();
+        await AdvanceUntil(()=>LogLines(FansSettledOn).Length==1);
+        Assert.Empty(LogLines("fans take-over interrupted"));
+    }
+
+    // Design 6.3 item 4: driven is saved once the first picture was accepted, never before.
+    [Fact]
+    public async Task Driven_is_saved_only_after_the_first_picture()
+    {
+        var (h,node,_)=FansHost();
+        var states=Recorded(h);
+        await FansOn(h);
+        await AdvanceUntil(()=>Allowed(node));
+        await RunFor(TimeSpan.FromSeconds(3),DeviceHost.Tick);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.Empty(LogLines(FansSettledOn));
+        node.Drive();
+        await AdvanceUntil(()=>LogLines(FansSettledOn).Length==1);
+        var text=FileText();
+        Assert.Contains("\"Mode\": \"driven\"",text);
+        Assert.Contains("\"Version\": 6",text);
+        Assert.Equal("driven",h.State.Settings.Fans.Mode);
+        // The settled mode is stated at once, while the switch still shows switching (until OpenRGB's start is issued).
+        await AdvanceUntil(()=>Copy(states).Any(s=>s.Fans?.State=="driving"));
+        Assert.Contains(Copy(states),s=>s.Settings.Fans.Mode=="driven"&&s.Fans!.State=="switching");
+    }
+
+    // Design 6.3 item 6: a take-over cut short saves nothing, ends in openrgb and brings OpenRGB back with the box's detector on, unless a blocking
+    // conflict holds lighting (here iCUE, found by the Scan step's fresh scan, before anything was stopped).
+    [Theory]
+    [InlineData("scan icue","icue")]
+    [InlineData("take silent","silent")]
+    [InlineData("take nothing","silent")]
+    [InlineData("take still listed","openRgbHasIt")]
+    public async Task A_fans_interruption_at_each_step_saves_nothing_and_ends_in_openrgb(string row,string problem)
+    {
+        var (h,node,detector)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        if(row=="take still listed") runner.At(0).StaysListed=true;
+        int launches;
+        DateTimeOffset? letGoAt=null;
+        try
+        {
+            await FansOn(h);
+            if(row=="scan icue"){lock(conflicts)conflicts.Add(ICue);launches=1;}
+            else
+            {
+                await AdvanceUntil(()=>LogLines(FansStoppedLine).Length==1);
+                if(row=="take silent")
+                {
+                    await AdvanceUntil(()=>Allowed(node));
+                    node.Snapshot=node.Snapshot with{State="letGo",Reason="silent"};
+                    node.Raise();
+                    letGoAt=time.GetUtcNow();
+                }
+                launches=2;
+            }
+            await AdvanceUntil(()=>h.State.Fans?.Problem==problem);
+            // The worker's let-go is the answer at once, not the take's 10 s limit.
+            if(letGoAt is{} at) Assert.InRange(time.GetUtcNow()-at,TimeSpan.Zero,TimeSpan.FromSeconds(2));
+        }
+        finally{runner.At(0).StaysListed=false;}
+        Assert.Equal("off",h.State.Fans!.State);
+        Assert.Single(LogLines("fans take-over interrupted: "));
+        if(row=="scan icue") Assert.Empty(LogLines(FansStoppedLine));
+        await AdvanceUntil(()=>NodeLaunches().Count==launches);
+        await RunFor(TimeSpan.FromSeconds(6),DeviceHost.Tick);
+        Assert.Equal(launches,NodeLaunches().Count);
+        Assert.True(NodeLaunches()[^1].Node);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.Equal("openrgb",h.State.Settings.Fans.Mode);
+        Assert.Equal("off",h.State.Fans!.State);
+        Assert.Equal(problem,h.State.Fans.Problem);
+        Assert.True(detector.NodeOn);
+        Assert.NotNull(LastAllow(node).Reason);
+        Assert.Empty(LogLines("OpenRGB still has the fans: restarting it without"));
+        Assert.Empty(LogLines(FansSettledOn));
+    }
+
+    // "OpenRGB still has the fans" during the take is an interruption like any other (design 6.3 item 6, 6.8). On the host the take begins only after
+    // OpenRGB's deliberate stop, whose service reset clears the listing, so it is driven here through the machine itself.
+    [Fact]
+    public void OpenRGB_listing_the_fans_during_the_take_backs_out()
+    {
+        var node=new FakeNode();
+        var nodeHost=new NodeHost(node,null,time,log);
+        nodeHost.Boxes=1;
+        var t=new NodeTakeover(nodeHost,time,log);
+        var ask=new NodeAsk(false,true,FanModes.OpenRgb,[],[],false,true,1,false,false,false);
+        Assert.Null(t.SetMode("driven",ask));
+        var facts=new NodeFacts(FanModes.Driven,false,false,true,true,HostStatus.Running,[],[],false,false,false);
+        var fans=new FanSettings();
+        NodeTurn Turn(NodeFacts f,bool scanned=false)=>new(node.Snapshot,f,scanned,FanModes.OpenRgb,false,fans);
+        bool Never(FanSettings _,string __)=>throw new InvalidOperationException("nothing is settled");
+        Assert.Equal(HubChore.None,t.Turn(Turn(facts,true),Never));
+        Assert.Equal(NodeStep.StopOpenRgb,t.Step);
+        Assert.Equal(HubChore.StopOpenRgb,t.Turn(Turn(facts),Never));
+        t.Stopped(true);
+        Assert.Equal(NodeStep.Take,t.Step);
+        Assert.Equal(HubChore.None,t.Turn(Turn(facts with{OpenRgbListsFans=true}),Never));
+        Assert.Equal(NodeStep.BackOut,t.Step);
+        Assert.Equal("openRgbHasIt",nodeHost.Force);
+        nodeHost.Allow(nodeHost.Force);                              // the host's Allow of that turn; the fake acknowledges it at once
+        Assert.Equal(HubChore.Restart,t.Turn(Turn(facts with{Mode=FanModes.OpenRgb}),Never));
+        Assert.True(t.Issued());
+        Assert.False(nodeHost.Switching);
+        Assert.False(nodeHost.Taking);
+        Assert.Null(nodeHost.Force);
+        Assert.Equal("openRgbHasIt",nodeHost.Problem);
+        Assert.Single(LogLines("fans take-over interrupted: OpenRGB still has the fans"));
+    }
+
+    // Ruling R31's shape for the fans: the wait for the worker counts only once the Allow that forbids has been sent. Here the worker's let-go comes
+    // on the turn the take was allowed, and its forbid is not sent yet: nothing more happens until it is.
+    [Fact]
+    public void A_back_out_waits_for_its_forbid_to_be_sent()
+    {
+        var node=new FakeNode();
+        var nodeHost=new NodeHost(node,null,time,log){Boxes=1};
+        var t=new NodeTakeover(nodeHost,time,log);
+        Assert.Null(t.SetMode("driven",new NodeAsk(false,true,FanModes.OpenRgb,[],[],false,true,1,false,false,false)));
+        var facts=new NodeFacts(FanModes.Driven,false,false,true,true,HostStatus.Running,[],[],false,false,false);
+        NodeTurn Turn()=>new(node.Snapshot,facts,true,FanModes.OpenRgb,false,new FanSettings());
+        bool Never(FanSettings _,string __)=>throw new InvalidOperationException("nothing is settled");
+        t.Turn(Turn(),Never);
+        Assert.Equal(HubChore.StopOpenRgb,t.Turn(Turn(),Never));
+        t.Stopped(true);
+        nodeHost.Allow(null);                                        // the take is allowed
+        node.Snapshot=node.Snapshot with{State=FanStates.LetGo,Reason=FanReasons.Silent};
+        Assert.Equal(HubChore.None,t.Turn(Turn(),Never));
+        Assert.Equal(NodeStep.BackOut,t.Step);
+        Assert.Equal(HubChore.None,t.Turn(Turn(),Never));           // the forbid is not sent yet
+        Assert.False(t.Issued());
+        Assert.True(nodeHost.Switching);
+        nodeHost.Allow(nodeHost.Force);
+        Assert.Equal(HubChore.Restart,t.Turn(Turn(),Never));
+        Assert.True(t.Issued());
+        Assert.Equal("silent",nodeHost.Problem);
+    }
+
+    // Quiet during the take reads as asleep; the restart waits for the wake's end (an OpenRGB launch is kept out of suspend and the wake's wait).
+    [Fact]
+    public async Task A_suspend_during_the_fans_take_backs_out_and_restarts_after_the_wake()
+    {
+        var signals=new FakeSignals();
+        var (h,node,detector)=FansHost(signals:signals);
+        await FansOn(h);
+        await AdvanceUntil(()=>Allowed(node));
+        signals.Suspend();
+        await AdvanceUntil(()=>node.Allows.Any(a=>a.Reason=="asleep"));
+        await RunFor(TimeSpan.FromSeconds(5),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        signals.Resume();
+        await Until(()=>LogLines(" resume").Length>=1);
+        await RunFor(TimeSpan.FromSeconds(9),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        await AdvanceUntil(()=>NodeLaunches().Count==2);
+        Assert.True(NodeLaunches()[^1].Node);
+        await AdvanceUntil(()=>h.State.Fans?.Problem=="asleep");
+        Assert.Single(LogLines("fans take-over interrupted: the PC went to sleep"));
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.True(detector.NodeOn);
+    }
+
+    // Ruling P18: a stop that cannot end OpenRGB backs out with noLighting and its own line.
+    [Fact]
+    public async Task A_fans_stop_that_cannot_end_OpenRGB_backs_out()
+    {
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        runner.At(0).IgnoresKill=true;
+        try
+        {
+            await FansOn(h);
+            await AdvanceUntil(()=>runner.At(0).Killed);
+            await Elapse(TimeSpan.FromSeconds(5));
+            await AdvanceUntil(()=>h.State.Fans?.Problem=="noLighting");
+            Assert.DoesNotContain(node.Allows,a=>a.Reason is null);
+            Assert.Single(LogLines("fans take-over interrupted: OpenRGB did not exit"));
+            Assert.Empty(LogLines(FansStoppedLine));
+            Assert.DoesNotContain("\"Fans\"",FileText());
+            Assert.Equal("off",h.State.Fans!.State);
+            await AdvanceUntil(()=>LogLines("OpenRGB did not exit: DeadWare did not start it again").Length==1);
+            await RunFor(TimeSpan.FromSeconds(6),DeviceHost.Tick);
+            Assert.Equal(1,runner.Count);
+        }
+        finally{runner.At(0).Exit();}
+        await AdvanceUntil(()=>runner.Count==2&&h.State.Status==HostStatus.Running);
+        Assert.True(NodeLaunches()[^1].Node);
+    }
+
+    // A Stop always wins: in the take it waits for nothing but the hand-back, saves nothing and starts nothing; both detectors go back on.
+    [Fact]
+    public async Task A_stop_during_a_fans_take_over_is_not_held_up()
+    {
+        var file=BothDetectorsFile();
+        var (h,node,_)=FansHost(configDir:Path.GetDirectoryName(file)!);
+        await FansOn(h);
+        await AdvanceUntil(()=>LogLines(FansStoppedLine).Length==1);
+        await StopHost(h);
+        Assert.Single(node.LetGos);
+        Assert.Equal(1,runner.Count);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.True(KeyOn(file,"Corsair iCUE Link System Hub"));
+        Assert.True(KeyOn(file,"Corsair Lighting Node Pro"));
+        Assert.Empty(LogLines("fans mode settled"));
+        Assert.Empty(LogLines("fans take-over interrupted"));
+    }
+
+    // A Stop that lands in the middle of a turn of the take-over (here while its fresh scan runs): the machine does nothing more.
+    [Fact]
+    public async Task A_stop_during_the_fans_take_overs_scan_does_nothing_more()
+    {
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        var scan=NewHold();
+        Volatile.Write(ref scanHold,scan);
+        Assert.True((await Send(h,new SetFanModeRequest("driven"))).Ok);
+        await AdvanceUntil(()=>scan.Parked);
+        Volatile.Write(ref scanHold,null);
+        Assert.True((await Send(h,new StopRequest())).Ok);
+        scan.Release();
+        await run!.WaitAsync(RealTimeCap);
+        Assert.Empty(LogLines("fans take-over interrupted"));
+        Assert.Empty(LogLines(FansStoppedLine));
+        Assert.Equal(0,node.TakeOvers);
+        Assert.Single(node.LetGos);
+        Assert.Equal([true],NodeLaunches().Select(l=>l.Node).ToArray());
+        Assert.DoesNotContain("\"Fans\"",FileText());
+    }
+
+    // Switching off and backing out wait for the worker to let go, however long it takes; at 1.5 s they only log, once.
+    [Theory]
+    [InlineData("switchOff")]
+    [InlineData("backOut")]
+    public async Task A_slow_fans_let_go_is_waited_for_and_never_overlapped(string row)
+    {
+        if(row=="switchOff") SaveFans();
+        var (h,node,detector)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        if(row=="switchOff")
+        {
+            await AdvanceUntil(()=>Allowed(node));
+            node.Drive();
+            await AdvanceUntil(()=>h.State.Fans?.State=="driving");
+            node.AutoLetGo=false;
+            Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+            await AdvanceUntil(()=>LastAllow(node).Reason=="off");
+        }
+        else
+        {
+            await FansOn(h);
+            await AdvanceUntil(()=>Allowed(node));
+            node.AutoLetGo=false;
+            var n=LogLines("conflicts: ").Length;
+            lock(conflicts)conflicts.Add(LegacyService);
+            await AdvanceUntil(()=>LogLines("conflicts: ").Length>n);
+            // The worker drives from the same turn on which the take-over sees the service: the interruption wins.
+            node.Snapshot=node.Snapshot with{State="driving",Clock=new FanClock(0,0,1,0)};
+            await AdvanceUntil(()=>LastAllow(node).Reason=="service");
+        }
+        var launches=NodeLaunches();
+        var count=runner.Count;
+        await RunFor(TimeSpan.FromSeconds(5),DeviceHost.Tick);
+        Assert.Single(LogLines(FansSlowLine));
+        Assert.Equal(launches,NodeLaunches());
+        Assert.Equal(count,runner.Count);
+        // Switching off: the OpenRGB that runs is not restarted yet. Backing out: the take-over stopped it, and none is started yet.
+        if(row=="switchOff") Assert.False(runner.At(count-1).Killed);
+        else Assert.True(runner.At(count-1).HasExited);
+        Assert.Equal("driving",node.Snapshot.State);
+        Assert.Equal("switching",h.State.Fans!.State);
+        if(row=="switchOff") Assert.Contains("\"Mode\": \"driven\"",FileText());
+        else Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.False(detector.NodeOn);
+        node.Snapshot=node.Snapshot with{State="letGo",Reason=row=="switchOff"?"off":"service"};
+        node.Raise();
+        await AdvanceUntil(()=>NodeLaunches().Count==launches.Count+1);
+        Assert.True(NodeLaunches()[^1].Node);
+        Assert.True(runner.At(count-1).Killed);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        await AdvanceUntil(()=>h.State.Fans?.State=="off");
+        Assert.Single(LogLines(FansSlowLine));
+        Assert.Equal(row=="switchOff"?null:"service",h.State.Fans!.Problem);
+    }
+
+    // Design 6.3 item 6 with ruling P10: a take spans several steps, during which the snapshot is not yet driving while the port is open. The back-out
+    // waits until the worker has applied the forbid (Seen caught up with the Allows sent) and closed the box.
+    [Fact]
+    public async Task A_back_out_during_a_take_waits_for_the_port_to_close()
+    {
+        var (h,node,detector)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        node.HoldSeen=true;
+        await FansOn(h);
+        await AdvanceUntil(()=>Allowed(node));
+        node.Snapshot=node.Snapshot with{State="letGo",Reason="starting",PortOpen=true};   // a take under way: a moment's wait, never a back-out
+        node.Raise();
+        await AdvanceUntil(()=>LastAllow(node).Reason=="silent");                         // nothing for 10 s
+        await RunFor(TimeSpan.FromSeconds(3),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        Assert.False(detector.NodeOn);
+        Assert.Equal("switching",h.State.Fans!.State);
+        Assert.True(node.Snapshot.Seen<node.Allows.Count);
+        // The port closed but the forbid not yet applied: still none.
+        node.PortOpen=false;
+        node.Raise();
+        await RunFor(TimeSpan.FromSeconds(3),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        Assert.False(detector.NodeOn);
+        // The forbid applied, the port open again (a take's unit under way): still none.
+        node.Snapshot=node.Snapshot with{Seen=node.Allows.Count,PortOpen=true};
+        node.Raise();
+        await RunFor(TimeSpan.FromSeconds(3),DeviceHost.Tick);
+        Assert.Single(NodeLaunches());
+        Assert.False(detector.NodeOn);
+        Assert.Equal("switching",h.State.Fans!.State);
+        node.PortOpen=false;
+        node.Raise();
+        await AdvanceUntil(()=>NodeLaunches().Count==2);
+        Assert.True(NodeLaunches()[^1].Node);
+        await AdvanceUntil(()=>h.State.Fans?.Problem=="silent");
+        Assert.True(detector.NodeOn);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+    }
+
+    // Design 6.8: neither device's "OpenRGB still has it" restart runs, or is spent, while either device's change runs. Each change is held open by
+    // a let-go that does not come (a switch-off), while OpenRGB, still running, starts listing the other device; once the change ends the restart
+    // runs, so it was not spent.
+    [Theory]
+    [InlineData("hub")]
+    [InlineData("fans")]
+    public async Task Neither_devices_stale_detector_restart_runs_while_either_change_runs(string changing)
+    {
+        SaveFans(hubMode:"driven");
+        var box=session.Controllers.First(c=>c.Name==NodePro);
+        Unlisted();
+        var hub=new FakeHub();var node=new FakeNode();
+        var h=Build(hub:hub,node:node,detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(hub)&&Allowed(node));
+        hub.Drive(time);node.Drive();
+        await AdvanceUntil(()=>h.State.Hub?.State=="driving"&&h.State.Fans?.State=="driving");
+        string otherLine;
+        if(changing=="hub")
+        {
+            hub.AutoLetGo=false;
+            Assert.True((await Send(h,new SetHubModeRequest("openrgb"))).Ok);
+            await AdvanceUntil(()=>LastAllow(hub).Reason=="off");
+            session.Reorder(l=>[..l,box]);
+            await AdvanceUntil(()=>LastAllow(node)==("openRgbHasIt",null));
+            otherLine="OpenRGB still has the fans: restarting it without";
+        }
+        else
+        {
+            node.AutoLetGo=false;
+            Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+            await AdvanceUntil(()=>LastAllow(node).Reason=="off");
+            session.Reorder(l=>l.Select(c=>c.Name==FakeOpenRgbSession.OtherHub?c with{Name=FakeOpenRgbSession.OwnerHub}:c).ToList());
+            await AdvanceUntil(()=>LastAllow(hub)==("openRgbHasIt",null));
+            otherLine="OpenRGB still has the hub: restarting it without";
+        }
+        await RunFor(TimeSpan.FromSeconds(10),DeviceHost.Tick);
+        Assert.Empty(LogLines("restarting it without"));
+        Assert.Equal(1,runner.Count);
+        Assert.Equal(changing=="hub"?"switching":"letGo",h.State.Hub!.State);
+        Assert.Equal(changing=="fans"?"switching":"letGo",h.State.Fans!.State);
+        if(changing=="hub"){hub.Snapshot=hub.Snapshot with{State="letGo",Reason="off",SoftwareAt=0};hub.Raise();}
+        else{node.Snapshot=node.Snapshot with{State="letGo",Reason="off"};node.Raise();}
+        await AdvanceUntil(()=>LogLines(otherLine).Length==1,limit:TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
+    public async Task Switching_the_fans_off_hands_back_saves_openrgb_and_restarts_with_the_detector_on()
+    {
+        File.WriteAllText(lightingPath,"{\"Version\":6,\"Fans\":{\"Mode\":\"driven\",\"Effect\":\"gears\"}}");
+        var (h,node,detector)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(node));
+        node.Drive();
+        await AdvanceUntil(()=>h.State.Fans?.State=="driving");
+        Assert.Equal([false],NodeLaunches().Select(l=>l.Node).ToArray());
+        Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+        Assert.Equal("switching",h.State.Fans!.State);
+        await AdvanceUntil(()=>h.State.Fans?.State=="off"&&NodeLaunches().Count==2);
+        Assert.Equal("off",LastAllow(node).Reason);
+        Assert.Equal("letGo",node.Snapshot.State);
+        Assert.Equal([false,true],NodeLaunches().Select(l=>l.Node).ToArray());
+        Assert.True(runner.At(0).Killed);
+        var text=FileText();
+        Assert.Contains("\"Fans\"",text);
+        Assert.Contains("\"Effect\": \"gears\"",text);
+        Assert.DoesNotContain("\"Mode\": \"driven\"",text);
+        Assert.InRange((int)JsonNode.Parse(text)!["Version"]!,1,5);
+        Assert.Equal("gears",h.State.Settings.Fans.Effect);
+        Assert.True(detector.NodeOn);
+        Assert.Single(LogLines("fans mode settled: driven -> openrgb"));
+        Assert.Null(h.State.Fans!.Problem);
+    }
+
+    [Fact]
+    public async Task Set_fan_effect_saves_only_values_that_differ()
+    {
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        var posts=node.Posts.Count;
+        Assert.True((await Send(h,new SetFanEffectRequest("gears",new(){["speed"]="50",["n"]="3",["tail"]="50"}))).Ok);
+        var fans=JsonNode.Parse(FileText())!["Fans"]!;
+        Assert.Equal("gears",(string)fans["Effect"]!);
+        Assert.Equal("{\"gears\":{\"n\":\"3\"}}",fans["Settings"]!.ToJsonString());
+        Assert.Equal(posts+1,node.Posts.Count);
+        Assert.Equal("gears",node.Posts[^1].Effect);
+        Assert.Equal("3",node.Posts[^1].Settings["n"]);
+        // Null settings keep the saved ones.
+        Assert.True((await Send(h,new SetFanEffectRequest("scanner",null))).Ok);
+        Assert.True((await Send(h,new SetFanEffectRequest("gears",null))).Ok);
+        Assert.Equal("{\"gears\":{\"n\":\"3\"}}",JsonNode.Parse(FileText())!["Fans"]!["Settings"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("effect ripple","bad fan effect")]
+    [InlineData("speed 101","bad fan effect")]
+    [InlineData("fan 3","bad fan color")]
+    [InlineData("colour red","bad fan color")]
+    [InlineData("choice off","bad fan stored")]
+    public async Task Bad_fan_requests_are_refused(string row,string code)
+    {
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        var posts=node.Posts.Count;
+        HostMessage m=row switch
+        {
+            "effect ripple"=>new SetFanEffectRequest("ripple",null),
+            "speed 101"=>new SetFanEffectRequest("gears",new(){["speed"]="101"}),
+            "fan 3"=>new SetFanColorRequest(3,"#112233"),
+            "colour red"=>new SetFanColorRequest(0,"red"),
+            _=>new SetFanStoredRequest("off"),
+        };
+        var reply=await Send(h,m);
+        Assert.Equal((false,code),(reply.Ok,reply.Error));
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.True(Fans.IsDefault(h.State.Settings.Fans));
+        Assert.Equal(posts,node.Posts.Count);
+    }
+
+    [Fact]
+    public async Task Set_fan_color_null_puts_it_back()
+    {
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        Assert.True((await Send(h,new SetFanColorRequest(1,"#C77DFF"))).Ok);
+        Assert.Equal([null,"#C77DFF",null],h.State.Settings.Fans.OwnColors);
+        Assert.Contains("#C77DFF",FileText());
+        Assert.Equal(new Rgb(0xC7,0x7D,0xFF),node.Posts[^1].Own[1]);
+        Assert.True((await Send(h,new SetFanColorRequest(1,null))).Ok);
+        Assert.Equal([null,null,null],h.State.Settings.Fans.OwnColors);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.Null(node.Posts[^1].Own[1]);
+        Assert.True((await Send(h,new SetFanStoredRequest("rainbow"))).Ok);
+        Assert.Equal("rainbow",JsonNode.Parse(FileText())!["Fans"]!["WhenLetGo"]!.GetValue<string>());
+    }
+
+    // Ruling P1: an effect whose stored values all equal the catalogue's defaults leaves no inner dictionary, so no Fans member is written.
+    [Fact]
+    public async Task Set_fan_effect_back_to_defaults_leaves_no_fans_member()
+    {
+        var (h,_,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        Assert.True((await Send(h,new SetFanEffectRequest("gears",new(){["n"]="3"}))).Ok);
+        Assert.Contains("\"Fans\"",FileText());
+        Assert.True((await Send(h,new SetFanEffectRequest("gears",new(){["speed"]="50",["n"]="2",["tail"]="50"}))).Ok);
+        Assert.True((await Send(h,new SetFanEffectRequest("follow",null))).Ok);
+        Assert.DoesNotContain("\"Fans\"",FileText());
+        Assert.Empty(h.State.Settings.Fans.Settings);
+    }
+
+    [Fact]
+    public async Task Play_fans_needs_driving_and_first_light()
+    {
+        SaveFans();
+        var (h,node,_)=FansHost();
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(node));
+        Assert.True((await Send(h,new SetFanEffectRequest("firstLight",null))).Ok);
+        Assert.Equal("fans not playing",(await Send(h,new PlayFansRequest())).Error);
+        node.Drive();
+        await AdvanceUntil(()=>h.State.Fans?.State=="driving");
+        Assert.True((await Send(h,new SetFanEffectRequest("gears",null))).Ok);
+        Assert.Equal("fans not playing",(await Send(h,new PlayFansRequest())).Error);
+        Assert.Equal(0,node.Plays);
+        Assert.True((await Send(h,new SetFanEffectRequest("firstLight",null))).Ok);
+        var text=FileText();
+        Assert.True((await Send(h,new PlayFansRequest())).Ok);
+        Assert.Equal(1,node.Plays);
+        Assert.Equal(text,FileText());
+    }
 }

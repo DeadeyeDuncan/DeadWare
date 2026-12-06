@@ -194,6 +194,11 @@ internal sealed class DeviceHost : IAsyncDisposable
     // Corsair-named programs of the loop's last scan; ownScan carries the step's own).
     readonly INode? node;
     readonly NodeHost? nodeHost;
+    // Task 13: setFanMode and the take-over are in NodeTakeover (under gate, as nodeHost); NodeWorkAsync drives it and does its work off the lock.
+    // settleFans is SetFanModeLocked, the one way the take-over sets the fans mode; nodeStateDue: it changed the settings, so a state is due.
+    readonly NodeTakeover? nodeTakeover;
+    readonly Func<FanSettings,string,bool> settleFans;
+    bool nodeStateDue;
     (string? Reason,string? Detail) nodeWhy=(FanReasons.Starting,null);
     FanView? lastNodeView;
     string lastNodeState=FanStates.Off;
@@ -227,10 +232,13 @@ internal sealed class DeviceHost : IAsyncDisposable
         this.hub=hub;
         service=new(session,time,log,mouse,hub);
         if(hub is not null){hubHost=new(hub,detector,time,log);takeover=new(hubHost,time,log);hub.Changed+=Wake;}
-        // Lighting 6 (ruling P8): the worker's Changed only wakes the loop. Task 13 adds the take-over beside it.
+        // Lighting 6 (ruling P8): the worker's Changed only wakes the loop. Task 13: the take-over beside it, and one change at a time across the hub
+        // and the fans (design 6.8): the hub's requests also read the fans' Switching.
         this.node=node;
-        if(node is not null){nodeHost=new(node,detector,time,log);node.Changed+=Wake;}
+        if(node is not null){nodeHost=new(node,detector,time,log);nodeTakeover=new(nodeHost,time,log);node.Changed+=Wake;}
+        if(hubHost is not null&&nodeHost is not null){var fans=nodeHost;hubHost.OtherSwitching=()=>fans.Switching;}
         settleMode=SetHubModeLocked;
+        settleFans=SetFanModeLocked;
         session.DeviceListUpdated+=OnDeviceListUpdated;
         engine.Changed+=OnEngineChanged;
     }
@@ -625,31 +633,34 @@ internal sealed class DeviceHost : IAsyncDisposable
         if(readings is not null) try{HubReadingsChanged?.Invoke(readings);}catch(Exception e){log.Write("HubReadingsChanged handler failed: "+e.Message);}
         // Fix wave 4, C (review D1): a stop that could not end OpenRGB starts none beside it here either.
         if(restart){if(await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) StartOpenRgb(ct);else NotRestarted();}
-        if(chore!=HubChore.None&&!ct.IsCancellationRequested)
-        {
-            if(chore==HubChore.StopOpenRgb)
-            {
-                var exited=await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false);
-                lock(gate){takeover.Stopped(exited);if(exited) takeStopped=engine.Ended;}
-            }
-            else
-            {
-                // Ruling P19: an OpenRGB of ours that exists, Starting included (launched, its port not open yet), is stopped first. With none,
-                // StartOpenRgb alone; a launch still in its floor wait reads the detector by itself, and the engine starts nothing twice.
-                // Fix wave 2, E: a stop that could not end OpenRGB starts none beside it; the status says so. Fix wave 4 (A, and C for review D1):
-                // nor does a restart with no OpenRGB of ours running while the one the take-over stopped still lingers or is still listed.
-                // Fix wave 4c (review D3): a listed leftover counts only when it is the OpenRGB the take-over itself stopped, never one that
-                // ended by itself and that the engine is about to start again.
-                bool own;
-                lock(gate)own=leftover&&takeStopped is{} stopped&&engine.Ended==stopped;
-                if(chore==HubChore.Restart&&engine.ProcessId is not null&&!await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) NotRestarted();
-                else if(chore==HubChore.Restart&&engine.ProcessId is null&&(engine.Lingering is not null||own)) NotRestarted();
-                else StartOpenRgb(ct);
-            }
-        }
+        await ChoreAsync(chore,takeover.Stopped,ct).ConfigureAwait(false);
         bool ended;
         lock(gate)ended=takeover.Issued();
         if(ended) Raise();
+    }
+
+    // A take-over's chore (the hub's or the fans'), off the lock, after this turn's Allow. OpenRGB's deliberate stop, whose answer goes to stopped
+    // under gate; its start; or the restart.
+    async Task ChoreAsync(HubChore chore,Action<bool> stopped,CancellationToken ct)
+    {
+        if(chore==HubChore.None||ct.IsCancellationRequested) return;
+        if(chore==HubChore.StopOpenRgb)
+        {
+            var exited=await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false);
+            lock(gate){stopped(exited);if(exited) takeStopped=engine.Ended;}
+            return;
+        }
+        // Ruling P19: an OpenRGB of ours that exists, Starting included (launched, its port not open yet), is stopped first. With none,
+        // StartOpenRgb alone; a launch still in its floor wait reads the detector by itself, and the engine starts nothing twice.
+        // Fix wave 2, E: a stop that could not end OpenRGB starts none beside it; the status says so. Fix wave 4 (A, and C for review D1):
+        // nor does a restart with no OpenRGB of ours running while the one the take-over stopped still lingers or is still listed.
+        // Fix wave 4c (review D3): a listed leftover counts only when it is the OpenRGB the take-over itself stopped, never one that
+        // ended by itself and that the engine is about to start again.
+        bool own;
+        lock(gate)own=leftover&&takeStopped is{} stoppedOne&&engine.Ended==stoppedOne;
+        if(chore==HubChore.Restart&&engine.ProcessId is not null&&!await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) NotRestarted();
+        else if(chore==HubChore.Restart&&engine.ProcessId is null&&(engine.Lingering is not null||own)) NotRestarted();
+        else StartOpenRgb(ct);
     }
 
     // The hub's or the fans' step's own scan, in mode driven of either device, off the lock, for the facts only (rulings P24, R30); it stands until
@@ -709,18 +720,23 @@ internal sealed class DeviceHost : IAsyncDisposable
     // from the last raised. Outside it: the state, and the one restart of this helper run for an OpenRGB that still has the fans (design 6.7). That
     // restart is shared with the hub's (spent through the hub's Restarted and Restarting when there is a hub, mirrored here) and neither runs nor is
     // spent while either device's change is running (design 6.8).
+    // Task 13: the take-over's turn comes under gate after the post and before the Allow, so a step that forbids (Force, Taking) is sent in the same
+    // turn; its Scan step's fresh scan is made first, off the lock, and so is one on every turn of the take while the stopped OpenRGB is still listed;
+    // the box count also runs on the Scan step's turns (ruling P11, the take-over's own count). Its chore is done last, off the lock, after this
+    // turn's Allow; a stop's answer goes back to it, and a start, back-out or switch-off that issued its chore ends after that (Issued).
     async Task NodeWorkAsync(bool slow,CancellationToken ct)
     {
         if(nodeHost is null) return;
-        bool take,count;
+        bool take,count,fresh;
         lock(gate)
         {
             MirrorRestartLocked();
+            fresh=(nodeTakeover!.Step==NodeStep.Scan||nodeTakeover.Step==NodeStep.Take&&leftover)&&status!=HostStatus.Stopping;
             take=nodeHost.Force is null&&!nodeHost.Allowing&&NodeHold.Why(NodeFactsLocked()).Reason is null&&status!=HostStatus.Stopping;
-            count=(slow||nodeHost.Taking)&&nodeHost.Mode(settings)==FanModes.Driven;
+            count=(slow||nodeHost.Taking)&&nodeHost.Mode(settings)==FanModes.Driven||nodeTakeover.Step==NodeStep.Scan;
         }
-        var scanned=slow&&starting is{IsCompleted:false}&&ScanForDevices();
-        if(!scanned&&take) scanned=ScanForDevices();
+        var scanned=fresh?ScanForDevices(always:true):slow&&starting is{IsCompleted:false}&&ScanForDevices();
+        if(!scanned&&!fresh&&take) scanned=ScanForDevices();
         if(count)
         {
             int boxes;
@@ -728,10 +744,14 @@ internal sealed class DeviceHost : IAsyncDisposable
             lock(gate)nodeHost.Boxes=Math.Max(boxes,0);
         }
         bool raise,restart;
+        HubChore chore;
         lock(gate)
         {
             var snap=nodeHost.Node.Snapshot;
             NodePostLocked();
+            // Ruling P9: one fact, the OpenRGB the take-over stopped is still listed by the last scan, or one of ours runs.
+            var listed=leftover||engine.ProcessId is not null;
+            chore=nodeTakeover.Turn(new(snap,NodeFactsLocked(),scanned,settings.Fans.Mode,listed,settings.Fans),settleFans);
             var held=NodeAllowLocked(scanned);
             nodeHost.SyncDetector(settings);
             var driving=nodeHost.Driving(settings);
@@ -739,7 +759,8 @@ internal sealed class DeviceHost : IAsyncDisposable
             if(driving!=lastFansDriving){lastFansDriving=driving;rescanPending=true;}
             if(snap.State!=lastNodeState){lastNodeState=snap.State;rescanPending=true;}
             if(slow&&nodeHost.Mode(settings)==FanModes.Driven&&snap.State!=FanStates.Driving) nodeHost.Node.Recheck();
-            raise=!NodeHost.Same(nodeHost.View(settings,nodeWhy),lastNodeView);
+            raise=nodeStateDue||!NodeHost.Same(nodeHost.View(settings,nodeWhy),lastNodeView);
+            nodeStateDue=false;
             restart=held.Reason==FanReasons.OpenRgbHasIt&&!nodeHost.Restarted&&!(hubHost?.Switching??false)&&!nodeHost.Switching;
             if(restart)
             {
@@ -750,6 +771,10 @@ internal sealed class DeviceHost : IAsyncDisposable
         }
         if(raise) Raise();
         if(restart){if(await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) StartOpenRgb(ct);else NotRestarted();}
+        await ChoreAsync(chore,nodeTakeover.Stopped,ct).ConfigureAwait(false);
+        bool ended;
+        lock(gate)ended=nodeTakeover.Issued();
+        if(ended) Raise();
     }
 
     // One restart per helper run serves both devices: with a hub it is spent through the hub's flags, and nodeHost.Restarted mirrors it. Restarting
@@ -758,13 +783,13 @@ internal sealed class DeviceHost : IAsyncDisposable
     void MirrorRestartLocked(){if(hubHost is not null&&nodeHost is not null&&hubHost.Restarted) nodeHost.Restarted=true;}
 
     // The fans' facts as the host knows them now, the newest scan's conflicts and Corsair-named programs (the step's own while it stands).
-    // Leftover (ruling P9): only while a take-over takes; Task 13 narrows it to the take-over's Take step.
+    // Leftover (ruling P9): only on the take-over's Take step.
     NodeFacts NodeFactsLocked()
     {
         var own=ownScan;
         return new(nodeHost!.Mode(settings),status==HostStatus.Stopping,everyday.Quiet,engineActive,connectedOnce,status,own?.Found??conflicts,own?.Names??corsairNames,
             own?.Failed??hubScanFailed,service.OpenRgbListsFans,nodeHost.Restarting||engine.ProcessId is not null&&nodeHost.LaunchedOn,nodeHost.Restarted&&!nodeHost.Restarting,
-            nodeHost.Taking&&(leftover||engine.ProcessId is not null));
+            nodeTakeover!.Step==NodeStep.Take&&(leftover||engine.ProcessId is not null));
     }
 
     // Sends the forbid (Force wins) and returns the facts' own answer; after a forbid, or before any Allow, holding is allowed only on a turn whose
@@ -820,6 +845,23 @@ internal sealed class DeviceHost : IAsyncDisposable
         settings=candidate;
         log.Write(logLine);
         hubStateDue=true;
+        return true;
+    }
+
+    // Lighting 6, Task 13: how the take-over sets the fans mode, as SetHubModeLocked: adopted even when the save throws, false when the settings refuse
+    // the candidate (the take-over then backs out).
+    bool SetFanModeLocked(FanSettings next,string logLine)
+    {
+        var candidate=Clone(settings);candidate.Fans=next;
+        if(LightingSettingsCodec.Validate(candidate) is{} error){log.Write("fans settings not changed: "+error);return false;}
+        if(saveAllowed)
+        {
+            try{store.Save(candidate);}
+            catch(Exception e){log.Write("saving the fans mode failed: "+e.Message);}
+        }
+        settings=candidate;
+        log.Write(logLine);
+        nodeStateDue=true;
         return true;
     }
 
@@ -1159,6 +1201,12 @@ internal sealed class DeviceHost : IAsyncDisposable
             // Lighting 5, Task 10: judged from the last scan; they never scan, wait for the hub or await, and the state they cause follows the reply.
             case ReadHubRequest:return HubRequest(request,t=>t.Read(HubAskLocked()),out raise);
             case SetHubModeRequest r:return HubRequest(request,t=>t.SetMode(r.Mode,HubAskLocked(),r.Shown),out raise);
+            // Lighting 6, Task 13: the same rules; the three settings requests work in every mode and post the scene on the same turn (Change).
+            case SetFanModeRequest r:return NodeRequest(request,t=>t.SetMode(r.Mode,NodeAskLocked()),out raise);
+            case SetFanEffectRequest r:return FanChange(request,s=>SetFanEffect(s,r),out raise);
+            case SetFanColorRequest r:return FanChange(request,s=>SetFanColor(s,r),out raise);
+            case SetFanStoredRequest r:return FanChange(request,s=>{if(r.Choice is not(FanLetGoChoices.Desk or FanLetGoChoices.Rainbow)) return HostReplyCodes.BadFanStored;s.Fans.WhenLetGo=r.Choice;return null;},out raise);
+            case PlayFansRequest:return PlayFans(request);
             default:return Fail(request,HostReplyCodes.Unsupported);
         }
     }
@@ -1180,6 +1228,62 @@ internal sealed class DeviceHost : IAsyncDisposable
         var own=ownScan;
         return new(everyday.Quiet,saveAllowed,settings.Hub.Mode,own?.Found??conflicts,own?.Failed??hubScanFailed,engineActive&&sessionOk&&status==HostStatus.Running,
             service.TwoHubs,time.GetUtcNow());
+    }
+
+    // A fans request: unsupported without the fans' worker; a state is due when the fans view changed (a mode change began).
+    HostMessage NodeRequest(HostMessage request,Func<NodeTakeover,string?> ask,out bool raise)
+    {
+        raise=false;
+        if(nodeTakeover is null) return Fail(request,HostReplyCodes.Unsupported);
+        var before=nodeHost!.View(settings,nodeWhy);
+        if(ask(nodeTakeover) is{} why) return Fail(request,why);
+        raise=!NodeHost.Same(before,nodeHost.View(settings,nodeWhy));
+        return Ok(request);
+    }
+    // What setFanMode is judged by: the newest scan's conflicts and Corsair-named programs (the step's own while it stands, as in NodeFactsLocked)
+    // and fields written under gate only. Boxes (ruling P11): in mode openrgb the nodepro device views, never node.Count(); in mode driven the last
+    // count of a slow turn.
+    NodeAsk NodeAskLocked()
+    {
+        var own=ownScan;
+        var boxes=settings.Fans.Mode==FanModes.OpenRgb?service.Devices.Count(d=>d.Key==FanIdentity.Key):nodeHost!.Boxes;
+        return new(everyday.Quiet,saveAllowed,settings.Fans.Mode,own?.Found??conflicts,own?.Names??corsairNames,own?.Failed??hubScanFailed,
+            engineActive&&sessionOk&&status==HostStatus.Running,boxes,service.TwoNodes,nodeHost!.Node.Snapshot is{State:FanStates.LetGo,Reason:FanReasons.NoLock},
+            hubHost?.Switching??false);
+    }
+    HostMessage FanChange(HostMessage request,Func<LightingSettings,string?> edit,out bool raise)
+    {
+        raise=false;
+        return nodeHost is null?Fail(request,HostReplyCodes.Unsupported):Mutate(request,edit,out raise);
+    }
+    // The effect, and that effect's settings: the values sent replace the saved ones of the same key, and every value equal to the catalogue's
+    // default is dropped; an effect left with none has no entry (ruling P1). Null settings keep the saved ones.
+    static string? SetFanEffect(LightingSettings s,SetFanEffectRequest r)
+    {
+        if(FanEffectCatalogue.Find(r.Effect) is null||FanEffectCatalogue.Check(r.Effect,r.Settings) is not null) return HostReplyCodes.BadFanEffect;
+        s.Fans.Effect=r.Effect;
+        if(r.Settings is not{} given) return null;
+        var defaults=FanEffectCatalogue.Filled(r.Effect,null);
+        var kept=s.Fans.Settings.TryGetValue(r.Effect,out var saved)&&saved is not null?new Dictionary<string,string>(saved):new();
+        foreach(var (k,v) in given) kept[k]=v;
+        foreach(var k in kept.Keys.ToList()) if(defaults.TryGetValue(k,out var d)&&d==kept[k]) kept.Remove(k);
+        if(kept.Count==0) s.Fans.Settings.Remove(r.Effect);else s.Fans.Settings[r.Effect]=kept;
+        return null;
+    }
+    // Bottom, middle, top: a colour of its own, or null to put it back on the shared one.
+    static string? SetFanColor(LightingSettings s,SetFanColorRequest r)
+    {
+        if(r.Fan is<0 or>2||r.Color is not null&&!Rgb.TryParse(r.Color,out _)) return HostReplyCodes.BadFanColor;
+        s.Fans.OwnColors[r.Fan]=r.Color;
+        return null;
+    }
+    // First Light now: only while the worker drives the fans with First Light chosen; nothing is saved.
+    HostMessage PlayFans(HostMessage request)
+    {
+        if(nodeHost is null) return Fail(request,HostReplyCodes.Unsupported);
+        if(nodeHost.Node.Snapshot.State!=FanStates.Driving||settings.Fans.Effect!=FanEffectCatalogue.FirstLight) return Fail(request,HostReplyCodes.FansNotPlaying);
+        nodeHost.Node.Play();
+        return Ok(request);
     }
 
     // Step 3a: the device must be one OpenRGB lists now; an entry for one that isn't connected is kept but can't be changed. The edit goes

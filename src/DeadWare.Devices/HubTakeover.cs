@@ -61,10 +61,11 @@ internal sealed class HubTakeover
         Wait();
     }
 
+    // Lighting 6, Task 13 (design 6.8): readHub and setHubMode are refused as still switching while the fans' change runs too (OtherSwitching).
     // readHub. Null: accepted, the worker asked for one reading (its result reaches the window as HubView.Read); else the refusal.
     public string? Read(HubAsk a)
     {
-        if(host.Switching||a.Quiet||a.Saved!=HubModes.OpenRgb) return HostReplyCodes.HubBusy;
+        if(host.Switching||host.OtherSwitching()||a.Quiet||a.Saved!=HubModes.OpenRgb) return HostReplyCodes.HubBusy;
         if(Blockers(a) is{Count:>0} blockers) return HubTexts.Blocked(blockers);
         host.Problem=null;host.ProblemDetail=null;
         host.Hub.RequestReading();
@@ -77,7 +78,7 @@ internal sealed class HubTakeover
     public string? SetMode(string? mode,HubAsk a,HubReading? shown=null)
     {
         if(mode is not(HubModes.OpenRgb or HubModes.Driven)) return Refuse(HostReplyCodes.BadHubMode);
-        if(host.Switching||a.Quiet) return Refuse(HostReplyCodes.HubBusy);
+        if(host.Switching||host.OtherSwitching()||a.Quiet) return Refuse(HostReplyCodes.HubBusy);
         if(!a.SaveAllowed) return Refuse(HubTexts.Blocked([(HubReasons.CantSave,null)]));
         if(mode==a.Saved) return null;
         if(mode==HubModes.OpenRgb){log.Write("hub mode change requested: openrgb");BeginOff();return null;}
