@@ -11,7 +11,7 @@ internal static class Program
     static ProcessJob? job;
 
     // Exit codes: 0 after Stop, 1 unexpected failure, 2 bad arguments, 3 another host already runs in this session, 4 the pipe could not be created,
-    // 5 the hub's USB call was stuck.
+    // 5 a USB call of the hub or the front fans was stuck.
     private static async Task<int> Main(string[] args)
     {
         string? openRgb=null;var startup=false;
@@ -77,6 +77,11 @@ internal static class Program
             using var hubLock=new CorsairLock(log);
             var hubCore=new HubCore(new HidHubTransport(),hubLock,TimeProvider.System,log);
             using var hub=new HubWorker(hubCore,log,()=>Environment.Exit(HubWorker.ExitCode));
+            // Lighting 6: the front fans' worker, on its own thread ("Node") with the hub's watchdog and the same exit code, over the same lock object
+            // (one lock, no second way of making the mutex). Declared before the host, so it is disposed after it and the host's stop still finds
+            // the thread to hand the box back. Until the host allows holding, the thread idles and never opens the box.
+            var nodeCore=new NodeCore(new HidNodeTransport(),hubLock,TimeProvider.System,log);
+            using var node=new NodeWorker(nodeCore,log,()=>Environment.Exit(HubWorker.ExitCode));
             await using var host=new DeviceHost(options,new LightingStore(lightingPath,guardLinks:Environment.IsPrivilegedProcess),engine,()=>new OpenRgbSession(),new ProcessConflictScanner(log),TimeProvider.System,log,failure,keys:keys,signals:signals,input:input,mouse:mouse,hub:hubCore,detector:detector);
             await using var server=new HostPipeServer(DeviceHostProtocol.PipeName(sid),host.HandleAsync,log,clientGone:host.ClientGone);
             host.Initialize(); // settings are loaded before the pipe accepts a single request
