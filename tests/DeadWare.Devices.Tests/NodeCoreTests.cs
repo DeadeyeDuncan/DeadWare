@@ -366,7 +366,9 @@ public sealed class NodeCoreTests:IDisposable
         Assert.Equal("driving",core.Snapshot.State);
         Assert.Equal(1,LogCount("fans: box appeared"));
         fake.Boxes=2;
-        core.Quiet();core.Step();core.Resume();
+        core.Quiet();core.Step();
+        To(NowMs()+61000);                                                   // Task 8 (ruling 5, P16): a wake inside the minute waits for it; this test's wake comes after it
+        core.Resume();
         RunTo(NowMs()+100);
         Assert.Equal("letGo",core.Snapshot.State);
         Assert.Equal("twoBoxes",core.Snapshot.Reason);
@@ -511,11 +513,846 @@ public sealed class NodeCoreTests:IDisposable
         RunTo(first+200);
         core.Quiet();core.Step();
         corsairLock.Busy=false;
+        To(61000);                                                           // Task 8 (ruling 5, P16): a wake inside the minute waits for it; this test's wake comes after it
         core.Resume();
         RunTo(NowMs()+100);
         Assert.Equal("driving",core.Snapshot.State);
         Assert.Equal(1,LogCount("fans: Corsair lock busy"));
         Assert.DoesNotContain(Lines(),l=>l.StartsWith("fans: Corsair lock free again"));
+        Settled();
+    }
+
+    // ---- Task 8: the hand-back, the declarations and the one-store-a-minute bound. "Taken" is Take() of the static scene at 0: firmware at 0, the
+    // declaration at 10 ms (so the last store is at 10 ms), the first picture at 20 ms.
+
+    const string Five35="35 00 00 30 01 02 01 00 00 46 82 B4 FF 8A 3D",Black35="35 00 00 30 04 01 01";
+    // The static scene with the stored effect Core computes for the owner's choice and the desk's Wave colours.
+    FanScene Choice(string letGo,bool dark,params string[] colours)
+    {
+        var s=new LightingSettings();s.Fans.WhenLetGo=letGo;s.Effect.Wave.Colors=colours.ToList();
+        return Scene(dark:dark) with{WaveColours=colours.Select(c=>Rgb.TryParse(c,out var p)?p:default).ToList(),Store=FanStores.For(s,null,dark)};
+    }
+    List<string> After(int writes)=>Commands().Skip(writes).ToList();
+    static string[] FivePackets(string store)=>["37 00","34 00","38 00 01",store,"33 FF"];
+    int Count35()=>fake.CountWrites(0x35);
+
+    [Fact]
+    public void The_hand_back_sends_five_packets_with_the_newest_scenes_effect()
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(70000);
+        core.Post(Choice("desk",false,"#19D3B5","#8A5CFF"));
+        core.Allow("noLighting");
+        core.Step();
+        Assert.Equal(FivePackets("35 00 00 30 01 02 01 00 00 19 D3 B5 8A 5C FF"),After(writes));
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("noLighting",core.Snapshot.Reason);
+        Assert.Equal("chosen",core.Snapshot.Holds);
+        Assert.Equal("full",core.Snapshot.Sent);
+        Assert.False(core.Snapshot.PortOpen);
+        Assert.Equal(1,LogCount("fans: handed back (Color Shift, 2 colours); locked 0 ms"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData("desk","#4682B4","35 00 00 30 04 01 01 00 00 46 82 B4")]
+    [InlineData("desk","","35 00 00 30 00 01 01")]
+    [InlineData("rainbow","#4682B4,#FF8A3D","35 00 00 30 00 01 01")]
+    public void The_stored_effect_follows_the_choice(string letGo,string colours,string store)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(70000);
+        core.Post(Choice(letGo,false,colours.Split(',',StringSplitOptions.RemoveEmptyEntries)));
+        core.Allow("noLighting");
+        core.Step();
+        Assert.Equal(FivePackets(store),After(writes));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData("desk")]
+    [InlineData("rainbow")]
+    public void A_dark_hand_back_stores_static_black_whatever_the_choice(string letGo)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(70000);
+        core.Post(Choice(letGo,true,"#4682B4","#FF8A3D"));
+        core.Allow("noLighting");
+        core.Step();
+        Assert.Equal(FivePackets(Black35),After(writes));
+        Assert.Equal("black",core.Snapshot.Holds);
+        Assert.Equal(1,LogCount("fans: handed back (Static, black: the lights are off); locked 0 ms"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_failed_packet_waits_drains_and_tries_once_more(bool both)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        fake.SilentAt=0x35;
+        core.Allow("noLighting");
+        Assert.Equal(TimeSpan.FromMilliseconds(100),At(70000));             // try 1: the store unanswered, 50 ms in; the next try 100 ms on
+        if(!both) fake.SilentAt=null;
+        int enters=corsairLock.Enters,reads=fake.Limits.Count;
+        At(70149);
+        Assert.Equal(enters,corsairLock.Enters);
+        At(70150);
+        Assert.Equal(enters+1,corsairLock.Enters);
+        Assert.Equal(70150,(int)Math.Round(Holds()[^1].Enter));
+        Assert.Equal(1,fake.Limits[reads]);                                  // the second try begins with a drain
+        RunTo(71000);
+        fake.SilentAt=null;
+        Assert.Equal(2,After(writes).Count(c=>c=="37 00"));                  // never a third
+        Assert.Equal(1,fake.Closes);
+        if(both)
+        {
+            Assert.Equal("cut",core.Snapshot.Sent);
+            Assert.Equal(1,LogCount("fans: hand-back failed at stored (no reply), twice; closed"));
+        }
+        else
+        {
+            Assert.Equal("full",core.Snapshot.Sent);
+            Assert.Equal(1,LogCount("fans: handed back (Color Shift, 2 colours) at the second try; locked 50 ms, 0 ms"));
+        }
+        Settled();
+    }
+
+    [Fact]
+    public void A_busy_lock_at_both_tries_sends_nothing_and_closes()
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        corsairLock.Busy=true;
+        core.Allow("noLighting");
+        At(70000);
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("none",core.Snapshot.Sent);
+        Assert.Equal(1,LogCount("fans: closed without a hand-back (the Corsair lock was busy)"));
+        corsairLock.Busy=false;
+        core.Allow(null);
+        RunTo(70100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,After(writes).Count(c=>c.StartsWith("35 ")));        // the next take declares
+        Assert.Equal(1,LogCount("fans: light count declared (a hand-back did not finish; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(600,true)]
+    [InlineData(540,false)]
+    public void A_second_try_needs_400_ms_too(int left,bool second)
+    {
+        Take();
+        fake.SilentAt=0x35;
+        To(70000);
+        var done=core.LetGoAsync(TimeSpan.FromMilliseconds(left));
+        core.Step();                                                         // try 1 fails 50 ms in; the pause leaves 450 or 390 ms
+        fake.SilentAt=null;
+        RunTo(71000);
+        Assert.True(done.IsCompleted);
+        if(second)
+        {
+            Assert.Equal(3,fake.CountWrites(0x37,0x00));                     // the declaration's, then both tries
+            Assert.Equal(1,LogCount("fans: handed back (Color Shift, 2 colours) at the second try; locked 50 ms, 0 ms"));
+        }
+        else
+        {
+            Assert.Equal(2,fake.CountWrites(0x37,0x00));
+            Assert.Equal(1,LogCount("fans: hand-back failed at stored (no reply); no time for a second try; closed"));
+            Assert.Equal("cut",core.Snapshot.Sent);
+        }
+        Assert.Equal(1,fake.Closes);
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(399,false)]
+    [InlineData(400,true)]
+    public void A_hand_back_given_less_than_400_ms_sends_nothing(int left,bool sends)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(70000);
+        var done=core.LetGoAsync(TimeSpan.FromMilliseconds(left));
+        core.Step();
+        Assert.True(done.IsCompleted);
+        Assert.Equal(1,fake.Closes);
+        if(sends) Assert.Equal(FivePackets(Five35),After(writes));
+        else
+        {
+            Assert.Equal(writes,fake.Writes.Count);
+            Assert.Equal("none",core.Snapshot.Sent);
+            Assert.Equal(1,LogCount("fans: closed without a hand-back (no time left)"));
+        }
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_stop_hands_back_in_full_inside_the_minute(bool dark)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(10000);
+        if(dark) core.Post(Scene(dark:true));
+        var done=core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        core.Step();
+        Assert.True(done.IsCompleted);
+        Assert.Equal(FivePackets(dark?Black35:Five35),After(writes));
+        Assert.Equal("full",core.Snapshot.Sent);
+        Settled();
+    }
+
+    [Fact]
+    public void Switching_off_hands_back_in_full_inside_the_minute()
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        core.Allow("off");
+        At(10000);
+        Assert.Equal(FivePackets(Five35),After(writes));
+        Assert.Equal("off",core.Snapshot.Reason);
+        Assert.Equal("full",core.Snapshot.Sent);
+        Settled();
+    }
+
+    [Theory]
+    [InlineData("icue",false)][InlineData("service",false)][InlineData("corsairProgram",false)][InlineData("deadlight",false)][InlineData("otherOpenRgb",false)][InlineData("openRgbHasIt",false)]
+    [InlineData("icue",true)][InlineData("service",true)][InlineData("corsairProgram",true)][InlineData("deadlight",true)][InlineData("otherOpenRgb",true)][InlineData("openRgbHasIt",true)]
+    public void A_let_go_for_another_program_sends_nothing_and_closes(string reason,bool dark)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(70000);
+        if(dark) core.Post(Scene(dark:true));
+        core.Allow(reason);
+        core.Step();
+        RunTo(72000);
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal(reason,core.Snapshot.Reason);
+        Assert.Equal("none",core.Snapshot.Sent);
+        Assert.Equal("chosen",core.Snapshot.Holds);
+        Assert.Equal(1,LogCount("fans: closed without a hand-back (another program is running)"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_let_go_inside_the_minute_sends_nothing(bool dark)
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        To(30000);
+        if(dark) core.Post(Scene(dark:true));
+        core.Allow("noLighting");
+        core.Step();
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,fake.Closes);
+        Assert.Equal("none",core.Snapshot.Sent);
+        Assert.Equal(1,LogCount("fans: closed without a hand-back (a store was sent less than a minute ago)"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData("icue",false,"None")]
+    [InlineData("noLighting",false,"Full")]
+    [InlineData("noLighting",true,"None")]
+    [InlineData("off",true,"Full")]
+    [InlineData("off",false,"Full")]
+    [InlineData("waking",false,"None")]
+    [InlineData("starting",false,"None")]
+    [InlineData("asleep",false,"None")]
+    public void The_let_go_table(string reason,bool insideMinute,string sends)
+    {
+        Assert.Equal(sends,NodeCore.LetGoFor(reason,insideMinute).ToString());
+        Assert.Equal("None",NodeCore.ShortForm.ToString());                 // ruling 6 of 2026-12-04: no short form
+    }
+
+    [Fact]
+    public void The_short_form_row_sends_two_packets_when_turned_on()
+    {
+        var rig=new Rig(time,log,NodeLetGo.Short);
+        Take(rig.Core,time,NowMs,Scene());
+        int writes=rig.Fake.Writes.Count;
+        To(70000);
+        rig.Core.Allow("icue");
+        RunTo(rig.Core,time,NowMs,71000);
+        Assert.Equal(new[]{"38 00 01","33 FF"},rig.Fake.Commands.Skip(writes).Select(Hex));
+        Assert.Equal(1,rig.Fake.CountWrites(0x35));                          // the declaration's only
+        Assert.Equal(1,LogCount("fans: handed back, short form (nothing stored: another program is running)"));
+        Assert.False(rig.Lock.Held);
+        Settled();
+    }
+
+    [Theory]
+    [InlineData("first","the first take since DeadWare started")]
+    [InlineData("program","another program had the box")]
+    [InlineData("failedHandBack","a hand-back did not finish")]
+    [InlineData("takeOver","the switch was turned on")]
+    public void The_take_declares_at_the_first_take_after_another_program_after_a_failed_hand_back_and_at_a_take_over(string when,string why)
+    {
+        int writes=0;
+        if(when!="first")
+        {
+            Take();
+            if(when=="failedHandBack") fake.SilentAt=0x35;
+            core.Allow(when=="program"?"icue":when=="takeOver"?"off":"noLighting");
+            At(70000);
+            RunTo(71000);
+            fake.SilentAt=null;
+            if(when=="takeOver") core.TakeOver();
+            writes=fake.Writes.Count;
+            To(when=="failedHandBack"?140000:75000);
+        }
+        core.Post(Scene());core.Allow(null);
+        RunTo(NowMs()+100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Single(After(writes),c=>c.StartsWith("35 "));
+        Assert.Equal(1,LogCount($"fans: light count declared ({why}; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_take_does_not_declare_after_silence_or_an_unplugged_box(bool unplugged)
+    {
+        var first=Take(Scene(Scanner));
+        if(unplugged)
+        {
+            fake.Gone=true;
+            RunTo(first+100);
+            Assert.Equal("noBox",core.Snapshot.Reason);
+        }
+        else
+        {
+            fake.Silent=true;
+            RunTo(first+1000);
+            Assert.Equal("silent",core.Snapshot.Reason);
+            fake.Silent=false;
+        }
+        int writes=fake.Writes.Count;
+        if(unplugged) core.Recheck();
+        RunTo(first+31000);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(2,fake.Opens);
+        Assert.DoesNotContain(After(writes),c=>c.StartsWith("35 "));
+        Assert.Equal(1,LogCount("fans: light count not declared (a hand-back stored it)"));
+        Settled();
+    }
+
+    [Fact]
+    public void A_take_at_the_wake_declares()
+    {
+        Take();
+        core.Quiet();core.Step();
+        int writes=fake.Writes.Count;
+        To(120000);
+        core.Resume();
+        RunTo(120100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Single(After(writes),c=>c.StartsWith("35 "));
+        Assert.Equal(1,LogCount("fans: light count declared (the PC woke up; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    [Fact]
+    public void An_owed_declaration_survives_a_wake_and_a_let_go_for_silence()
+    {
+        Take();
+        core.Allow("icue");
+        At(70000);                                                           // owed from here
+        fake.Status[0x37]=0x01;
+        core.Allow(null);
+        At(71000);
+        RunTo(71100);                                                        // the declaration refused at its first packet: the take fails
+        fake.Status.Remove(0x37);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.Equal(1,LogCount("fans: let go (the fans' box stopped answering)"));
+        Assert.Single(fake.Stores);
+        To(72000);core.Quiet();core.Step();
+        int writes=fake.Writes.Count;
+        To(73000);core.Resume();
+        RunTo(73100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Single(After(writes),c=>c.StartsWith("35 "));
+        Assert.Equal(1,LogCount("fans: light count declared (another program had the box; stored Color Shift, 2 colours)"));   // not "the PC woke up"
+        Settled();
+    }
+
+    [Fact]
+    public void A_failed_take_that_owed_none_leaves_none()
+    {
+        Take(Scene(Scanner));
+        fake.Silent=true;
+        RunTo(1000);                                                         // let go for silence at 410 ms
+        fake.Silent=false;
+        fake.SilentAt=0x32;
+        RunTo(30500);                                                        // the retry at 30.41 s: no declaration, the first picture fails
+        Assert.Equal(2,fake.Opens);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        fake.SilentAt=null;
+        RunTo(91000);                                                        // the retry 60 s later
+        Assert.Equal(3,fake.Opens);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,Count35());
+        Settled();
+    }
+
+    [Fact]
+    public void A_declaration_accepted_before_a_failed_picture_leaves_none()
+    {
+        fake.SilentAt=0x32;
+        core.Post(Scene());core.Allow(null);
+        RunTo(200);                                                          // firmware, the declaration accepted, the first picture unanswered
+        Assert.Equal("silent",core.Snapshot.Reason);
+        fake.SilentAt=null;
+        int writes=fake.Writes.Count;
+        RunTo(30200);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(new[]{"02","38 00 02"},After(writes).Take(2));
+        Assert.Equal(1,Count35());
+        Settled();
+    }
+
+    [Theory]
+    [InlineData(true,"35 00 00 30 04 01 01","Static, black: the lights are off")]
+    [InlineData(false,"35 00 00 30 01 02 01 00 00 46 82 B4 FF 8A 3D","Color Shift, 2 colours")]
+    public void A_declaration_with_a_dark_scene_stores_static_black_and_a_lit_one_the_choice(bool dark,string store,string described)
+    {
+        Take(Choice("desk",dark,"#4682B4","#FF8A3D"));
+        Assert.Equal(store,Hex(Assert.Single(fake.Stores).Bytes));
+        Assert.Equal(dark?"black":"chosen",core.Snapshot.Holds);
+        Assert.Equal(1,LogCount($"fans: light count declared (the first take since DeadWare started; stored {described})"));
+        Settled();
+    }
+
+    [Fact]
+    public void No_store_follows_a_dark_scene_becoming_lit()
+    {
+        Take(Scene(dark:true));
+        To(70000);
+        core.Post(Scene());
+        RunTo(72000);
+        Assert.Single(fake.Stores);
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void A_take_that_must_declare_waits_out_the_minute()
+    {
+        Take();
+        core.Allow("icue");
+        At(10000);
+        core.Allow(null);
+        Assert.Equal(TimeSpan.FromMilliseconds(40010),At(20000));            // the minute ends 60 s after the store at 10 ms
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        Assert.False(core.Snapshot.PortOpen);
+        int writes=fake.Writes.Count;
+        At(30000);At(45000);At(60009);
+        Assert.Equal(1,fake.Opens);
+        Assert.Equal(writes,fake.Writes.Count);
+        Assert.Equal(1,LogCount("fans: the take waits 40 s: a store was sent less than a minute ago"));
+        At(60010);
+        Assert.Equal(2,fake.Opens);
+        RunTo(60100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(60020,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal(2,fake.Stores.Count);
+        Assert.Single(Lines(),l=>l.StartsWith("fans: the take waits"));     // once per wait, not once per step
+        Settled();
+    }
+
+    [Fact]
+    public void The_take_of_a_take_over_declares_at_once_inside_the_minute()
+    {
+        Take();
+        core.Allow("off");
+        At(10000);                                                           // a full hand-back stores at 10 s
+        Assert.Equal(10000,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        To(12000);
+        core.TakeOver();core.Allow(null);
+        RunTo(12100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(3,fake.Stores.Count);
+        Assert.Equal(12010,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal(0,Lines().Count(l=>l.StartsWith("fans: the take waits")));
+        Settled();
+    }
+
+    [Fact]
+    public void The_take_over_exemption_ends_with_its_declaration()
+    {
+        Take();
+        core.Allow("off");
+        At(10000);
+        To(12000);
+        core.TakeOver();core.Allow(null);
+        RunTo(12100);                                                        // the take-over's declaration at 12.01 s
+        core.Allow("icue");
+        At(20000);
+        core.Allow(null);
+        At(21000);                                                           // owed again, and no longer exempt
+        Assert.Equal("storing",core.Snapshot.Reason);
+        RunTo(72009);
+        Assert.Equal(3,fake.Stores.Count);
+        RunTo(72100);
+        Assert.Equal(4,fake.Stores.Count);
+        Assert.Equal(72020,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Settled();
+    }
+
+    // Fix round 1 (review Important 1): a TakeOver read while the fans are held has no take of its own, so it exempts nothing: the next declaration,
+    // a second after a full hand-back, waits out the minute.
+    [Fact]
+    public void A_take_over_read_while_held_exempts_no_later_store()
+    {
+        Take();
+        To(100000);core.TakeOver();core.Step();                              // read while driving
+        core.Allow("noLighting");
+        At(200000);                                                          // a full hand-back stores at 200 s
+        Assert.Equal(200000,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal("full",core.Snapshot.Sent);
+        int opens=fake.Opens;
+        core.Allow(null);
+        At(201000);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        At(259999);
+        Assert.Equal(opens,fake.Opens);
+        Assert.Equal(2,fake.Stores.Count);
+        At(260000);
+        Assert.Equal(opens+1,fake.Opens);
+        RunTo(260100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(3,fake.Stores.Count);
+        Assert.Equal(260010,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal(1,LogCount("fans: light count declared (the switch was turned on; stored Color Shift, 2 colours)"));   // still owed, not exempt
+        Settled();
+    }
+
+    // A TakeOver read after the take's declaration unit (before its first picture) owes a declaration at the next take, which is not exempt.
+    [Fact]
+    public void A_take_over_read_after_the_declaration_unit_owes_one_that_waits()
+    {
+        core.Post(Scene());core.Allow(null);
+        At(0);At(10);                                                        // firmware, the declaration (store at 10 ms)
+        core.TakeOver();
+        At(20);                                                              // the first picture: the take ends here
+        Assert.Equal("driving",core.Snapshot.State);
+        core.Allow("off");
+        At(70000);                                                           // a full hand-back stores at 70 s
+        core.Allow(null);
+        At(71000);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        At(129999);
+        Assert.Equal(2,fake.Stores.Count);
+        RunTo(130100);
+        Assert.Equal(3,fake.Stores.Count);
+        Assert.Equal(130010,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal(1,LogCount("fans: light count declared (the switch was turned on; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    // The take-over's own take spends the exemption at its declaration unit, even when that unit fails before the store: the retry waits.
+    [Fact]
+    public void A_take_over_whose_declaration_fails_spends_the_exemption()
+    {
+        Take();
+        core.Allow("off");
+        At(10000);                                                           // a full hand-back stores at 10 s
+        fake.Status[0x34]=0x01;
+        To(12000);core.TakeOver();core.Allow(null);
+        RunTo(12100);                                                        // the declaration refused at its second packet, before any store
+        fake.Status.Remove(0x34);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.Equal(2,fake.Stores.Count);
+        RunTo(42100);                                                        // the retry at 42.01 s is inside the minute of the store at 10 s
+        Assert.Equal("storing",core.Snapshot.Reason);
+        int opens=fake.Opens;
+        At(69999);
+        Assert.Equal(opens,fake.Opens);
+        At(70000);
+        Assert.Equal(opens+1,fake.Opens);
+        RunTo(70100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(70010,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Settled();
+    }
+
+    // When several reasons apply, the switch is logged first, even at the run's first take.
+    [Fact]
+    public void A_take_over_at_the_first_take_logs_the_switch()
+    {
+        core.TakeOver();
+        Take();
+        Assert.Equal(1,LogCount("fans: light count declared (the switch was turned on; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    // An accepted declaration pays every reason it was owed for: after it, a let-go for silence leaves the next take without one.
+    [Fact]
+    public void A_declaration_pays_every_reason_it_was_owed()
+    {
+        Take(Scene(Scanner));
+        fake.SilentAt=0x35;
+        core.Allow("noLighting");
+        At(70000);
+        RunTo(71000);                                                        // the hand-back cut: owed for it
+        fake.SilentAt=null;
+        To(72000);core.Quiet();core.Step();
+        To(73000);core.TakeOver();core.Resume();core.Allow(null);            // owed for the wake and the switch too
+        RunTo(73100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,LogCount("fans: light count declared (the switch was turned on; stored Color Shift, 2 colours)"));
+        int writes=fake.Writes.Count;
+        fake.Silent=true;
+        RunTo(74000);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        fake.Silent=false;
+        RunTo(105000);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.DoesNotContain(After(writes),c=>c.StartsWith("35 "));
+        Settled();
+    }
+
+    // My call beyond the brief: a hand-back that a suspend cut off between its tries did not finish.
+    [Fact]
+    public void A_hand_back_cut_off_by_a_suspend_is_owed()
+    {
+        Take();
+        fake.SilentAt=0x35;
+        core.Allow("noLighting");
+        At(70000);                                                           // try 1 fails; try 2 would be at 70.15 s
+        fake.SilentAt=null;
+        To(70100);core.Quiet();core.Step();
+        Assert.Equal(2,fake.CountWrites(0x37,0x00));                         // the declaration's and try 1's: no second try
+        To(140000);core.Resume();core.Allow(null);
+        RunTo(140100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(1,LogCount("fans: light count declared (a hand-back did not finish; stored Color Shift, 2 colours)"));
+        Settled();
+    }
+
+    [Fact]
+    public void A_program_that_starts_and_stops_again_and_again_never_causes_two_stores_in_a_minute()
+    {
+        Take();
+        for(int k=1;k*7000<=600000;k++)
+        {
+            RunTo(k*7000);
+            core.Allow(k%2==1?"icue":null);
+        }
+        RunTo(600000);
+        var at=fake.Stores.Select(s=>s.At.TotalMilliseconds).ToList();
+        for(int k=1;k<at.Count;k++) Assert.True(at[k]-at[k-1]>=60000,$"stores at {at[k-1]} and {at[k]} ms");
+        Assert.InRange(at.Count,5,11);                                       // the brief's bound is at most 11; at least 5 is mine, so the test cannot pass by storing nothing
+        Settled();
+    }
+
+    [Fact]
+    public void A_hand_backs_two_tries_count_as_one_store()
+    {
+        Take();
+        fake.SilentAt=0x33;
+        core.Allow("noLighting");
+        At(70000);
+        RunTo(71000);                                                        // both tries store, then their commit is unanswered
+        fake.SilentAt=null;
+        Assert.Equal(new[]{70000,70150},fake.Stores.Skip(1).Select(s=>(int)Math.Round(s.At.TotalMilliseconds)));
+        Assert.Equal("cut",core.Snapshot.Sent);
+        core.Allow(null);
+        At(71000);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        Assert.Equal(1,LogCount("fans: the take waits 59 s: a store was sent less than a minute ago"));
+        At(129999);
+        Assert.Equal(1,fake.Opens);
+        At(130000);                                                          // a minute after the first try's store
+        Assert.Equal(2,fake.Opens);
+        RunTo(130100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void A_store_that_was_not_accepted_counts()
+    {
+        fake.Status[0x35]=0x01;
+        core.Post(Scene());core.Allow(null);
+        RunTo(200);                                                          // the declaration's store refused at 10 ms: the take fails
+        fake.Status.Remove(0x35);
+        Assert.Equal("silent",core.Snapshot.Reason);
+        Assert.Single(fake.Stores);
+        RunTo(30500);                                                        // the retry is due at 30.01 s, inside the minute
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        Assert.Equal(1,fake.Opens);
+        At(60009);
+        Assert.Equal(1,fake.Opens);
+        At(60010);
+        Assert.Equal(2,fake.Opens);
+        RunTo(60100);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Equal(2,fake.Stores.Count);
+        Settled();
+    }
+
+    [Fact]
+    public void Each_let_go_reports_what_was_last_stored()
+    {
+        core.Post(Scene());core.Allow("icue");
+        At(0);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("icue",core.Snapshot.Reason);
+        Assert.Equal("unknown",core.Snapshot.Holds);
+        Assert.Equal(0,fake.Opens);
+        core.Allow(null);
+        RunTo(100);
+        Assert.Equal("driving",core.Snapshot.State);
+        core.Allow("icue");
+        At(70000);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("chosen",core.Snapshot.Holds);
+        core.Post(Scene(dark:true));
+        core.Allow(null);
+        At(140000);
+        RunTo(140100);                                                       // the take declares black
+        Assert.Equal("driving",core.Snapshot.State);
+        core.Allow("deadlight");
+        At(210000);
+        Assert.Equal("deadlight",core.Snapshot.Reason);
+        Assert.Equal("black",core.Snapshot.Holds);
+        Settled();
+    }
+
+    [Fact]
+    public void The_declaration_and_the_hand_back_send_the_same_five_packets()
+    {
+        Take();
+        var declared=Commands().Skip(1).Take(5).ToList();
+        int writes=fake.Writes.Count;
+        core.Allow("noLighting");
+        At(70000);
+        Assert.Equal(FivePackets(Five35),declared);
+        Assert.Equal(declared,After(writes));
+        Settled();
+    }
+
+    [Fact]
+    public void A_wake_inside_the_minute_waits_for_the_minute()
+    {
+        Take();
+        To(10000);core.Quiet();core.Step();
+        int writes=fake.Writes.Count;
+        To(20000);core.Resume();core.Step();
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("storing",core.Snapshot.Reason);
+        At(40000);At(60009);
+        Assert.Equal(writes,fake.Writes.Count);
+        At(60010);
+        Assert.Equal("02",After(writes)[0]);
+        RunTo(60100);
+        Assert.Equal(60020,(int)Math.Round(fake.Stores[^1].At.TotalMilliseconds));
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    [Fact]
+    public void A_stopped_core_takes_nothing_again()
+    {
+        Take();
+        To(70000);
+        var done=core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        RunTo(71000);
+        Assert.True(done.IsCompleted);
+        int opens=fake.Opens;
+        for(int k=1;k<=12;k++) At(71000+5000*k);
+        Assert.Equal(opens,fake.Opens);
+        core.Allow(null);
+        RunTo(NowMs()+100);
+        Assert.Equal(opens+1,fake.Opens);
+        Assert.Equal("driving",core.Snapshot.State);
+        Settled();
+    }
+
+    // The fake lock, refusing the next Refuse enters as if another program held it.
+    sealed class RefusingLock(FakeHubLock inner):IHubLock
+    {
+        public int Refuse;
+        public string? Problem=>inner.Problem;
+        public bool Enter(int limitMs){if(Refuse>0){Refuse--;return false;}return inner.Enter(limitMs);}
+        public void Exit()=>inner.Exit();
+    }
+
+    [Fact]
+    public void A_lock_busy_at_the_first_try_only_is_tried_again_at_once()
+    {
+        var gate=new RefusingLock(corsairLock);
+        var c=new NodeCore(fake,gate,time,log);
+        Take(c,time,NowMs,Scene());
+        int writes=fake.Writes.Count;
+        To(70000);
+        gate.Refuse=1;
+        c.Allow("noLighting");
+        c.Step();
+        Assert.Equal(FivePackets(Five35),After(writes));
+        Assert.Equal(70000,(int)Math.Round(Holds()[^1].Enter));
+        Assert.Equal("full",c.Snapshot.Sent);
+        Assert.Equal(1,LogCount("fans: handed back (Color Shift, 2 colours); locked 0 ms"));
+        Settled();
+    }
+
+    [Fact]
+    public void A_hand_back_that_fails_before_the_reset_is_accepted_reports_failed()
+    {
+        Take();
+        fake.SilentAt=0x37;
+        core.Allow("noLighting");
+        At(70000);
+        RunTo(71000);
+        fake.SilentAt=null;
+        Assert.Equal(3,fake.CountWrites(0x37,0x00));                         // the declaration's, then both tries
+        Assert.Equal("failed",core.Snapshot.Sent);
+        Assert.Equal("chosen",core.Snapshot.Holds);                          // what the declaration stored
+        Assert.Equal(1,LogCount("fans: hand-back failed at reset (no reply), twice; closed"));
+        Settled();
+    }
+
+    // My call beyond the brief: a take under way (the box open) cut by another program counts as a let-go for it.
+    [Fact]
+    public void A_take_cut_by_another_program_declares_next_time()
+    {
+        var first=Take(Scene(Scanner));
+        fake.Silent=true;
+        RunTo(first+1000);                                                   // let go for silence: nothing owed
+        fake.Silent=false;
+        RunTo(30410);
+        Assert.Equal(2,fake.Opens);                                          // the retry's firmware unit at 30.41 s
+        core.Allow("icue");
+        At(30420);                                                           // before its first picture
+        Assert.False(core.Snapshot.PortOpen);
+        int writes=fake.Writes.Count;
+        core.Allow(null);
+        RunTo(31000);
+        Assert.Equal("storing",core.Snapshot.Reason);                        // it must declare, so it waits for the minute after the store at 10 ms
+        RunTo(61000);
+        Assert.Equal("driving",core.Snapshot.State);
+        Assert.Single(After(writes),c=>c.StartsWith("35 "));
+        Assert.Equal(1,LogCount("fans: light count declared (another program had the box; stored Color Shift, 2 colours)"));
         Settled();
     }
 
@@ -620,6 +1457,7 @@ public sealed class NodeCoreTests:IDisposable
         Take();
         core.Quiet();core.Step();
         int writes=fake.Writes.Count;
+        To(61000);                                                           // Task 8 (ruling 5, P16): a wake inside the minute waits for it; this test's wake comes after it
         core.Resume();
         RunTo(NowMs()+200);
         Assert.Equal("02",Commands()[writes]);
@@ -661,6 +1499,7 @@ public sealed class NodeCoreTests:IDisposable
         Assert.NotEqual(clock,core.Snapshot.Clock);
         core.Quiet();core.Step();
         Assert.False(core.Snapshot.PortOpen);
+        To(first+61000);                                                     // Task 8 (ruling 5, P16): a wake inside the minute waits for it; this test's wake comes after it
         core.Resume();
         RunTo(NowMs()+100);
         Assert.True(core.Snapshot.PortOpen);

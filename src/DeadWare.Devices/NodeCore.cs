@@ -66,10 +66,16 @@ internal sealed class NodeCore:INode
     INodePort? port;                                                       // Interlocked: Abort takes it from another thread
 
     // The step's own state, touched only by Step. Times are on the core's clock, from epoch.
-    bool held,everHeld,takenOnce,skipped,refused,spell,published,armed,resend,lastClean,nobodyLogged,owed=true;
+    bool held,everHeld,takenOnce,skipped,refused,spell,published,armed,resend,lastClean,nobodyLogged;
     int takeUnit,seenQuiets,seenResumes,seenPlays,failuresInRow,lastCount=-1;
     Hold hold;
-    string? holdReason,holdDetail,declareWhy="the first take since DeadWare started";
+    string? holdReason,holdDetail;
+    // Why the next take must declare (design 5.7, ruling 5 of 2026-12-04); each stays set until a declaration is accepted. exempt: the take of a
+    // TakeOver declares inside the minute too. It is set only when the TakeOver is read before a take reaches its declaration unit (not held, unit 0
+    // or 1), and spent when that take runs its declaration unit (whatever the unit's outcome but a busy lock) or completes; a take that ends earlier
+    // has written no store and keeps it for its own retry. So it covers at most the one store of that take's declaration (fix round 1, review I1).
+    // waitLogged: the take's wait for the minute is logged once.
+    bool owedSwitch,owedFirst=true,owedOther,owedHandBack,owedWake,exempt,waitLogged;
     string holds=FanHolds.Unknown;
     TimeSpan notBefore,nextDue,skippedAt,armedAt,spellFrom,unitFrom,lastExit,lastSentAt,retryWait,nextWait=RetryMin;
     TimeSpan? statsDue,lastStore;
@@ -151,10 +157,10 @@ internal sealed class NodeCore:INode
         Inputs i;
         lock(sync){i=new(posted,forbidden,detail,allows,quiet,quiets,resumes,recheck,takeOver,plays,waiters);recheck=false;takeOver=false;waiters=null;}
         if(i.Waiters is not null) pending.AddRange(i.Waiters);
-        if(i.TakeOver){owed=true;declareWhy="the switch was turned on";}   // Task 8 adds the exemption from the minute
+        if(i.TakeOver){owedSwitch=true;if(!held&&takeUnit<2) exempt=true;}   // read while held or past the declaration unit: owed, never exempt
         Publish(snapshot with{Seen=i.Allows});
         if(i.Quiets!=seenQuiets) GoQuiet(i.Quiets);
-        if(i.Resumes!=seenResumes){seenResumes=i.Resumes;Unhold();}
+        if(i.Resumes!=seenResumes){seenResumes=i.Resumes;Unhold();owedWake=true;}   // the stored effect is treated as lost at power-off
         if(i.Quiet){Complete();return IdleWait;}
         Apply(i);
         if(letting)
@@ -169,11 +175,15 @@ internal sealed class NodeCore:INode
             else StartLetGo(i.Forbidden!,i.Detail,LetGoFor(i.Forbidden!,InsideMinute(),shortForm),Now()+HandBackBudget);
             return Wait(i);
         }
-        if(!held&&takeUnit>0&&(i.Forbidden is not null||pending.Count>0)){Shut();takeUnit=0;}   // a take under way that is no longer allowed: nothing held yet
+        if(!held&&takeUnit>0&&(i.Forbidden is not null||pending.Count>0))   // a take under way that is no longer allowed: nothing held yet
+        {
+            if(i.Forbidden is string f&&AnotherProgram(f)) owedOther=true;   // the box was open: another program at it may rewrite its groups
+            Shut();takeUnit=0;
+        }
         if(!held) Complete();
         if(!held&&i.Recheck) Recount();
         if(!held&&Allowed(i)&&(takeUnit>0||RetryDue())){if(takeUnit>0||!refused||Now()-skippedAt>=TakeAgain) TakeStep();}
-        else if(takeUnit==0) skipped=false;                                // a take refused for a busy lock is a new take once anything else came between
+        else if(takeUnit==0){skipped=false;waitLogged=false;}              // a take refused for a busy lock, or waiting for the minute, is a new take once anything else came between
         if(held) Drive();
         Settle(i);
         return Wait(i);
@@ -182,6 +192,12 @@ internal sealed class NodeCore:INode
     bool Allowed(Inputs i)=>i.Forbidden is null&&pending.Count==0&&scene is not null&&hold==Hold.None;
     bool RetryDue()=>!armed||Now()-armedAt>=retryWait;
     bool InsideMinute()=>lastStore is TimeSpan s&&Now()-s<StoreGap;
+    bool Owed=>owedSwitch||owedFirst||owedOther||owedHandBack||owedWake;
+    // A take that must declare waits out the minute, unless it is a take-over's (design 5.7, 5.8).
+    bool MustWait=>Owed&&!exempt&&lastStore is not null;
+    // When several apply, the first of this list is logged.
+    string Why()=>owedSwitch?"the switch was turned on":owedFirst?"the first take since DeadWare started":owedOther?"another program had the box"
+        :owedHandBack?"a hand-back did not finish":"the PC woke up";
     TimeSpan Deadline(){var d=TimeSpan.MaxValue;foreach(var w in pending){var e=w.At+(w.Left<HandBackBudget?w.Left:HandBackBudget);if(e<d)d=e;}return d;}
 
     // The newest scene and a play: the clock follows the scene (FanClocks.Next), and a play restarts it.
@@ -217,18 +233,27 @@ internal sealed class NodeCore:INode
         {
             due=armed&&!RetryDue()?armedAt+retryWait:refused?skippedAt+TakeAgain:notBefore;
             if(due<notBefore) due=notBefore;
+            if(RetryDue()&&MustWait&&lastStore!.Value+StoreGap>due) due=lastStore.Value+StoreGap;   // the retry first, then the minute
         }
         else return IdleWait;
         return due-now;
     }
 
     // After the wake's end letGo/waking stays only while a take is about to happen; otherwise the snapshot shows the state the core is in.
+    // Not holding, a forbid other than the start's shows as a let-go for it, the take's wait for the minute included (Task 8: a let-go before any take
+    // reports what is held too).
     void Settle(Inputs i)
     {
-        if(held||letting||takeUnit>0||snapshot.State!=FanStates.LetGo||snapshot.Reason!=FanReasons.Waking) return;
-        if(hold!=Hold.None) Publish(snapshot with{Reason=holdReason,Detail=holdDetail});
-        else if(!everHeld&&!Allowed(i)) Publish(NodeSnapshot.Idle with{Seen=snapshot.Seen});
-        else if(i.Forbidden is not null) Publish(snapshot with{Reason=i.Forbidden,Detail=i.Detail});
+        if(held||letting||takeUnit>0) return;
+        if(snapshot.State==FanStates.LetGo&&snapshot.Reason==FanReasons.Waking)
+        {
+            if(hold!=Hold.None) Publish(snapshot with{Reason=holdReason,Detail=holdDetail});
+            else if(!everHeld&&!Allowed(i)&&i.Forbidden is null or FanReasons.Starting) Publish(NodeSnapshot.Idle with{Seen=snapshot.Seen});
+            else if(i.Forbidden is not null) Publish(snapshot with{Reason=i.Forbidden,Detail=i.Detail});
+            return;
+        }
+        if(hold==Hold.None&&pending.Count==0&&i.Forbidden is string f&&f!=FanReasons.Starting)
+            Publish(snapshot with{State=FanStates.LetGo,Reason=f,Detail=i.Detail,PortOpen=false});
     }
 
     // ---- taking the fans (design 5.7): three units, each at least AfterUnit after the last one's exit
@@ -236,8 +261,10 @@ internal sealed class NodeCore:INode
     void TakeStep()
     {
         if(Now()<notBefore) return;
+        if(takeUnit==0&&MustWait&&InsideMinute()){Storing();return;}
         if(takeUnit==0)
         {
+            waitLogged=false;
             if(!skipped) Log(Prefix+"take started ("+(everSent?$"last picture sent {Secs(Now()-lastSentAt)} s ago":"no picture sent yet in this run")+")");
             skipped=false;
             int n;
@@ -253,7 +280,10 @@ internal sealed class NodeCore:INode
         switch(takeUnit)
         {
             case 0: r=Run(TakeLockMs,()=>{var f=Exchange(NodeFrame.Firmware());Log($"{Prefix}firmware {f[1]}.{f[2]}.{f[3]}");});break;
-            case 1: r=SendStoreSequence(scene!,TakeLockMs,true);break;
+            case 1:
+                r=SendStoreSequence(scene!,TakeLockMs,true);
+                if(r!=Outcome.Busy) exempt=false;                          // the take-over's exemption is spent by its declaration unit, sent or failed
+                break;
             default:
                 var leds=Start();
                 r=Run(TakeLockMs,()=>Paint(leds),true);
@@ -263,8 +293,17 @@ internal sealed class NodeCore:INode
         switch(r)
         {
             case Outcome.Done:
-                if(takeUnit==0) takeUnit=owed?1:2;
-                else if(takeUnit==1){owed=false;Log($"{Prefix}light count declared ({declareWhy}; stored {FanStores.Describe(scene!.Store,scene.Dark)})");takeUnit=2;}
+                if(takeUnit==0)
+                {
+                    takeUnit=Owed?1:2;
+                    if(!Owed) Log(Prefix+"light count not declared (a hand-back stored it)");
+                }
+                else if(takeUnit==1)
+                {
+                    Log($"{Prefix}light count declared ({Why()}; stored {FanStores.Describe(scene!.Store,scene.Dark)})");
+                    owedSwitch=owedFirst=owedOther=owedHandBack=owedWake=false;
+                    takeUnit=2;
+                }
                 else Taken();
                 break;
             case Outcome.Busy: Shut();takeUnit=0;skipped=true;refused=true;skippedAt=Now();break;   // tried again from the top no sooner than TakeAgain, whatever comes between
@@ -273,6 +312,16 @@ internal sealed class NodeCore:INode
             case Outcome.Quiet: GoQuiet(Volatile.Read(ref quiets));break;
             default: FailedTake();break;
         }
+    }
+
+    // A take that must declare inside the minute: nothing sent, nothing opened, the state says so; logged once per wait.
+    void Storing()
+    {
+        Publish(snapshot with{State=FanStates.LetGo,Reason=FanReasons.Storing,Detail=null,PortOpen=false});
+        if(waitLogged) return;
+        waitLogged=true;
+        var left=(long)Math.Round((lastStore!.Value+StoreGap-Now()).TotalSeconds,MidpointRounding.AwayFromZero);
+        Log($"{Prefix}the take waits {left.ToString(CultureInfo.InvariantCulture)} s: a store was sent less than a minute ago");
     }
 
     // The first picture's moment: the effect clock restarts and the grid begins here.
@@ -288,7 +337,7 @@ internal sealed class NodeCore:INode
 
     void Taken()
     {
-        held=true;everHeld=true;takeUnit=0;refused=false;armed=false;nextWait=RetryMin;failuresInRow=0;resend=false;nobodyLogged=false;
+        held=true;everHeld=true;takeUnit=0;refused=false;exempt=false;armed=false;nextWait=RetryMin;failuresInRow=0;resend=false;nobodyLogged=false;
         statsDue=statsFrom+StatsAfter;
         Publish(new NodeSnapshot(FanStates.Driving,null,null,holds,null,clock,scene,true,snapshot.Seen));
         Log(Prefix+(takenOnce?"taken again":"first picture sent"));
@@ -379,6 +428,7 @@ internal sealed class NodeCore:INode
     {
         letting=true;letKind=kind;letReason=reason;letDetail=detail;letDeadline=deadline;letTries=0;letBusyOnce=false;letResetOk=false;letStored=false;letLocked.Clear();
         letNextAt=Now();
+        if(AnotherProgram(reason)) owedOther=true;                         // it may rewrite the box's groups
         Log($"{Prefix}let go ({Phrase(reason,detail)})");
         switch(kind)
         {
@@ -447,6 +497,7 @@ internal sealed class NodeCore:INode
 
     void FinishLetGo(string line,string sent)
     {
+        if(letKind==NodeLetGo.Full&&sent!=FanSent.Full) owedHandBack=true;   // failed, cut, or not sent for want of time or the lock
         Log(line);
         Release();
         Publish(snapshot with{State=FanStates.LetGo,Reason=letReason,Detail=letDetail,Holds=holds,Sent=sent,PortOpen=false});
@@ -494,6 +545,7 @@ internal sealed class NodeCore:INode
     void GoQuiet(int seq)
     {
         seenQuiets=seq;
+        if(letting&&letKind==NodeLetGo.Full) owedHandBack=true;            // a hand-back cut off by the suspend did not finish
         Release();
         Publish(snapshot with{State=FanStates.LetGo,Reason=FanReasons.Waking,Detail=null,PortOpen=false});
         Log(Prefix+"quiet until the wake's end");
@@ -660,7 +712,7 @@ internal sealed class NodeCore:INode
     // that lets go. Only the exception's type is logged, never its message, which can carry a device path.
     TimeSpan Broken(Exception e)
     {
-        try{deferred=null;log.Write($"{Prefix}a step failed ({e.GetType().Name})");failName=null;letting=false;takeUnit=0;Silent();}
+        try{deferred=null;log.Write($"{Prefix}a step failed ({e.GetType().Name})");failName=null;if(letting&&letKind==NodeLetGo.Full) owedHandBack=true;letting=false;takeUnit=0;Silent();}
         catch(Exception){}
         Complete();
         return IdleWait;
