@@ -120,6 +120,55 @@ public class FanSwitchFlowTests
         Assert.Null(shown.Red);
         Assert.True(flow.Look(State("switching")).On);
     }
+    [Fact] public void An_accepted_switch_on_stays_on_while_the_state_still_says_off()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);
+        Assert.True(flow.Reply(off,true,null).On);
+    }
+    [Fact] public void The_wait_for_the_switch_ends_once_the_state_moves()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);flow.Reply(off,true,null);
+        var waiting=flow.Look(off);
+        Assert.True(waiting.On);Assert.True(waiting.Enabled);Assert.Null(waiting.Red);Assert.False(waiting.Ask);Assert.Equal(FanSend.None,waiting.Send);
+        Assert.True(flow.Look(State("switching")).On);
+        Assert.True(flow.Look(State("driving")).On);
+        // The host failed later and the state went back to off: the switch follows it.
+        var failed=flow.Look(State("off",problem:FanReasons.ICue));
+        Assert.False(failed.On);Assert.True(failed.Enabled);Assert.NotNull(failed.Red);
+    }
+    [Fact] public void A_missing_state_ends_the_wait_too()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);flow.Reply(off,true,null);
+        Assert.False(flow.Look(null).On);
+        Assert.False(flow.Look(off).On);
+    }
+    [Fact] public void A_click_while_waiting_ends_the_wait_and_sends_nothing()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);flow.Reply(off,true,null);
+        var back=flow.Click(off,false);
+        Assert.False(back.On);Assert.True(back.Enabled);Assert.Equal(FanSend.None,back.Send);Assert.False(back.Ask);
+        Assert.False(flow.Look(off).On);
+    }
+    [Fact] public void A_request_nobody_answered_waits_like_an_accepted_one()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);
+        var shown=flow.Reply(off,false,HubSwitchFlow.NoAnswerText);
+        Assert.True(shown.On);Assert.Null(shown.Red);
+        Assert.True(flow.Look(off).On);
+    }
+    [Fact] public void A_refused_switch_on_does_not_wait()
+    {
+        var flow=new FanSwitchFlow();var off=State("off");
+        flow.Click(off,true);flow.Answer(off,true);
+        var shown=flow.Reply(off,false,"hub busy");
+        Assert.False(shown.On);Assert.NotNull(shown.Red);
+        Assert.False(flow.Look(off).On);
+    }
     [Fact] public void A_take_over_that_did_not_finish_shows_why_until_the_next_click()
     {
         var flow=new FanSwitchFlow();var off=State("off",problem:FanReasons.ICue);
