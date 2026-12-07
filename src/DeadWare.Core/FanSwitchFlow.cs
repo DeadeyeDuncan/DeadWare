@@ -13,12 +13,14 @@ public sealed class FanSwitchFlow
     Phase phase=Phase.Idle;
     // The direction last asked for; a refused switch-off goes back to on.
     bool turningOn;
+    // An accepted switch-on whose state still says off: the switch stays on until the state moves (issue #156).
+    bool awaitingSwitch;
     string? ownRed;
 
     // The switch. Every click clears the flow's own red line first.
     public FanSwitchShow Click(HostState? state,bool on)
     {
-        ownRed=null;
+        ownRed=null;awaitingSwitch=false;
         if(phase!=Phase.Idle) return Show(state);
         var fans=state?.Fans;
         if(on)
@@ -42,6 +44,7 @@ public sealed class FanSwitchFlow
                 phase=Phase.Idle;
                 // The state now says switching; until it does, the switch stays where the owner put it.
                 if(!ok){turningOn=false;ownRed=Words(error);}
+                else awaitingSwitch=true;
                 return Show(state);
             case Phase.Backing:
                 phase=Phase.Idle;
@@ -90,11 +93,14 @@ public sealed class FanSwitchFlow
     {
         if(phase!=Phase.Idle) return new(phase!=Phase.Backing,false,null);
         var fans=state?.Fans;
+        // Any state but off, or none, ends the wait for an accepted switch-on.
+        if(fans?.State!=FanStates.Off) awaitingSwitch=false;
         string? red=ownRed??(fans?.Problem is{} problem?FanTexts.Interrupted(problem,fans.ProblemDetail):null);
         bool on=fans?.State switch
         {
             FanStates.Driving or FanStates.LetGo=>true,
             FanStates.Switching=>turningOn,
+            FanStates.Off=>awaitingSwitch&&turningOn,
             _=>false,
         };
         return new(on,fans is not null&&fans.State!=FanStates.Switching,red);
