@@ -161,6 +161,38 @@ public class UsageHistoryTests
     }
 
     [Fact]
+    public void A_gap_that_starts_at_a_minute_boundary_marks_the_minute_after_it()
+    {
+        var folder = new UsageMinuteFolder();
+        Assert.Empty(Run(folder, 0, 60));
+        // Twenty seconds without samples, all of them in the next minute.
+        var full = folder.Observe(Sample(90), [], true, GpuId);
+        Assert.NotNull(full);
+        Assert.Equal(Start, full.Minute);
+        Assert.False(full.CaptureGap);
+        Assert.All(full.Metrics, row => Assert.True(row.Complete));
+        var afterGap = folder.Flush();
+        Assert.NotNull(afterGap);
+        Assert.Equal(Start.AddMinutes(1), afterGap.Minute);
+        Assert.True(afterGap.CaptureGap);
+        Assert.NotEqual(full.Segment, afterGap.Segment);
+    }
+
+    [Fact]
+    public void A_gap_inside_one_minute_marks_only_that_minute()
+    {
+        var folder = new UsageMinuteFolder();
+        Run(folder, 0, 10);
+        Assert.Null(folder.Observe(Sample(40), [], true, GpuId));
+        var gapped = Assert.Single(Run(folder, 41, 61));
+        Assert.True(gapped.CaptureGap);
+        var next = Assert.Single(Run(folder, 61, 121));
+        Assert.Equal(Start.AddMinutes(1), next.Minute);
+        Assert.False(next.CaptureGap);
+        Assert.All(next.Metrics, row => Assert.True(row.Complete));
+    }
+
+    [Fact]
     public void Repeated_or_reordered_publications_are_ignored()
     {
         var folder = new UsageMinuteFolder();

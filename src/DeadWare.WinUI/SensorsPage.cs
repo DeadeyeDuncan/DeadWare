@@ -13,7 +13,8 @@ internal sealed class SensorsPage : Page
     private readonly TextBox search = new() { PlaceholderText = "Search hardware or sensor", Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TableView table = new([new("Hardware / sensor", 3), new("Current", 1, true), new("Min", 1, true), new("Average", 1, true), new("Max", 1, true)]);
     private readonly TextBlock count = new() { Opacity = 0.7 };
-    private bool refreshing;
+    // A refresh asked for while one is running; it runs when that one ends, so a search typed meanwhile is not lost.
+    private bool refreshing, refreshAgain;
 
     public SensorsPage(MonitorSession session)
     {
@@ -25,8 +26,9 @@ internal sealed class SensorsPage : Page
 
     private async void Refresh()
     {
-        if (session.Current is not { } reading || refreshing) return;
-        refreshing = true;
+        if (refreshing) { refreshAgain = true; return; }
+        if (session.Current is not { } reading) return;
+        refreshing = true; refreshAgain = false;
         try
         {
             string query = search.Text;
@@ -48,7 +50,11 @@ internal sealed class SensorsPage : Page
             }).ToArray());
             count.Text = $"{matching.Length} sensors · statistics over {HistoryRanges.Label(seconds)} · — means unavailable";
         }
-        finally { refreshing = false; }
+        finally
+        {
+            refreshing = false;
+            if (refreshAgain && IsLoaded) { refreshAgain = false; Refresh(); }
+        }
     }
 }
 
