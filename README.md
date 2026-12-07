@@ -4,29 +4,38 @@
 
 **Your hardware and network, in one clear view.**
 
+A portable Windows desktop app for watching your PC's CPU, GPU, memory, drives and network, and for running its RGB lighting.
+
+[![Latest release](https://img.shields.io/github/v/release/DeadeyeDuncan/DeadWare)](https://github.com/DeadeyeDuncan/DeadWare/releases/latest)
 [![Windows build](https://github.com/DeadeyeDuncan/DeadWare/actions/workflows/build.yml/badge.svg)](https://github.com/DeadeyeDuncan/DeadWare/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
-DeadWare is a Windows desktop monitor for CPU, GPU, memory, drives and network activity. Watch live graphs, find busy applications, explore connections on a globe, or keep a compact widget beside your work.
+[![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#get-started)
 
 [**Download for Windows**](https://github.com/DeadeyeDuncan/DeadWare/releases/latest) · [User guide](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md) · [Release notes](https://github.com/DeadeyeDuncan/DeadWare/releases)
 
 ![DeadWare Overview with live CPU, GPU, memory, disk and network graphs](docs/images/overview.jpg)
 
-*Live dashboard on Windows.*
+*Live dashboard, captured on v0.14.0 before the move to WinUI 3 in 0.18.0.*
 
 ## What you can do
 
-- **Watch your hardware:** live usage and temperature graphs, per-core CPU traces, supported fan/pump readings, drive throughput, storage health and searchable sensors. Choose graph ranges from one minute to six hours.
-- **Find busy apps:** group processes by application and compare CPU, memory, I/O and GPU, with expandable rows and customizable columns. Per-app disk and network rates require administrator access.
-- **See your connections:** explore observed destinations on a globe or 2D map, filter by application, replay locally saved history, see when each app used the network and list every destination. Locations are approximate; arcs illustrate connections, not measured routes.
-- **Look back:** review device and application usage, battery charge and Cooling Health. Export CSVs, compare cooling against a saved reference, set your own threshold alerts, get an alert the first time an app uses the network, and keep chosen apps out of history or clear it.
-- **Build your workspace:** detach graphs, use the compact widget, pin windows above other apps and restore their positions. Monitoring continues in the tray when the dashboard closes.
-- **Make it yours:** a native Windows 11 look that follows your light or dark mode and accent colour, with saved graph colors, line styles and glow.
+- **Watch your hardware:** live usage and temperature graphs, per-core CPU lines, fan and pump readings, drive health and searchable sensors, from one minute to six hours.
+- **Find busy apps:** processes grouped by app with CPU, memory, I/O and GPU, plus **End task…** and **Open file location**.
+- **See your connections:** observed destinations on a globe or 2D map, a Destinations table and up to 30 days of local history.
+- **Look back:** Usage history, Battery history and Cooling Health, with CSV export.
+- **Get alerts:** your own thresholds on CPU, GPU, RAM, network, an app's daily traffic or battery, plus an alert the first time an app uses the network.
+- **Run your RGB lighting:** colours, effects, key painting and layers through an OpenRGB you install yourself. Off by default.
+- **Drive a Corsair iCUE LINK hub:** light it and read its coolant, fan and pump readings. DeadWare never sets fan or pump speeds.
+- **Build your workspace:** detachable graphs, a compact desktop widget and tray monitoring when the dashboard closes.
+- **Native Windows look:** WinUI 3, following your light or dark mode and accent colour, with your own graph colours and line styles.
+- **Updates in the app:** verified **Update & restart** and **Roll back & restart** from GitHub releases.
 
 ## In action
 
-The dashboard above is a live capture. Feature previews below use sample data. These images show the interface before 0.18.0, which moved to WinUI 3; the pages and their contents are the same.
+<details>
+<summary><strong>More screenshots</strong> (sample data, pre-0.18.0 interface)</summary>
+
+These previews use sample data and show the interface before 0.18.0, which moved to WinUI 3; the pages and their contents are the same.
 
 | Processes | Connections |
 | --- | --- |
@@ -38,16 +47,65 @@ The dashboard above is a live capture. Feature previews below use sample data. T
 | ![Storage page with sample drive readings](docs/images/storage.png) | ![Cooling Health with sample temperature history](docs/images/cooling-health.png) |
 | Check drive activity, temperature, health and free space. | Track temperatures and compare cooling over time. |
 
+</details>
+
 ## Get started
 
-Download the **Windows x64 ZIP**, extract the **entire** archive and run `DeadWare.exe` inside the `DeadWare` folder. The .NET runtime is included. DeadWare is portable and unsigned; Windows 11 and Windows 10 version 2004 or later, x64, are the target. Other platforms are not validated.
+You need Windows 11, or Windows 10 version 2004 or later, on x64. Other platforms are not validated.
 
-Use **Updates → Update & restart** for in-app upgrades, and **Quit DeadWare** before replacing files manually.
+1. Download the **Windows x64 ZIP** from the [latest release](https://github.com/DeadeyeDuncan/DeadWare/releases/latest).
+2. Extract the **entire** archive. The .NET runtime is included; the app is portable and unsigned.
+3. Run `DeadWare.exe` inside the `DeadWare` folder.
+4. Later, use **Updates → Update & restart** to upgrade. Choose **Quit DeadWare** before replacing files by hand.
 
-Monitoring histories stay on your PC. DeadWare does not upload observed activity or collect packet contents. Release checks contact GitHub; optional location-database downloads contact DB-IP. See the [privacy and measurement details](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md#network-measurements-and-privacy).
+Start as a normal user. Per-app Disk and Network, full drive health, and RAM, motherboard and GPU lighting need **Restart as administrator**.
+
+## Settings worth knowing
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Per-process monitoring** (Settings → Monitoring) | Off | Runs the process scan behind the Processes page and per-app history. |
+| **Extended sensors** (Monitoring → Sensor sources) | Off | Adds motherboard, controller and memory sensors and the CPU pump. Needs a restart. |
+| **Storage sensors** (Monitoring → Sensor sources) | On | Drive temperature, health and wear. Needs a restart. |
+| **Show per-core CPU usage** (Settings → Monitoring) | Off | One thin line per core under the CPU total. |
+| Polling interval (Settings) | 1 second | How often readings are taken: 0.5, 1, 2, 5 or 10 seconds. |
+| **Record usage history on this device** | On | Saves per-minute usage for up to 400 days. |
+| **Enable lighting** (Settings → Lighting) | Off | Starts the lighting helper and your chosen `OpenRGB.exe`. |
+| **DeadWare drives the hub** (Settings → Lighting) | Off | Lets DeadWare take the Corsair iCUE LINK hub from OpenRGB. |
+
+<details>
+<summary><strong>Privacy and network use</strong></summary>
+
+- Monitoring histories stay on your PC under `%LOCALAPPDATA%\DeadWare`.
+- DeadWare does not upload observed activity or collect packet contents.
+- Release checks contact GitHub; optional location-database downloads contact DB-IP.
+- Apps in **Don't record these apps** are left out of saved history, and **Clear history…** removes it.
+
+See the [privacy and measurement details](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md#network-measurements-and-privacy).
+
+</details>
+
+<details>
+<summary><strong>Build from source</strong></summary>
+
+Install the .NET 10 SDK on Windows, then:
+
+```powershell
+dotnet build DeadWare.slnx -c Release
+dotnet test DeadWare.slnx -c Release
+dotnet run --project src/DeadWare.WinUI/DeadWare.WinUI.csproj
+```
+
+`pwsh -File scripts/publish.ps1 -Version <x.y.z>` runs the tests and builds the portable ZIP and its SHA-256 under `artifacts/`. Lighting needs `DeadWare.Devices.exe` beside `DeadWare.exe`, which the package has and `dotnet run` doesn't.
+
+Full details: [Build from source](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md#build) · [Development workflow](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/development.md)
+
+</details>
 
 ## More
 
 [Full user guide](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md) · [Build from source](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/user-guide.md#build) · [Development workflow](https://github.com/DeadeyeDuncan/DeadWare/blob/main/docs/development.md) · [Report an issue](https://github.com/DeadeyeDuncan/DeadWare/issues/new/choose)
+
+## License
 
 Original code is [MIT licensed](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) for dependency licenses and attribution.
