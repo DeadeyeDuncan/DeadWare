@@ -103,6 +103,9 @@ internal sealed class HubSection
     /// <summary>The three headings, in the order Settings → Lighting shows them.</summary>
     public UIElement Root { get; }
 
+    /// <summary>Puts another heading right after the hub's own, before the iCUE and DeadLight headings (the front fans, design 10.3).</summary>
+    public void PlaceAfterHub(UIElement heading) => ((StackPanel)Root).Children.Insert(1, heading);
+
     private HostState? State => session.Lighting?.State;
 
     /// <summary>
