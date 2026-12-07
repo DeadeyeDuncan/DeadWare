@@ -46,6 +46,20 @@ public class DeskPictureTests
         foreach(var route in new[]{HubRoutes.Driven,HubRoutes.OpenRgb,null})
             Assert.All(DeskPictures.Resolve(DeskPictures.OwnerRig,WithHub(route)).Parts.Where(p=>p.Part.Id is "fan1" or "fan2" or "fan3" or "pump"),p=>Assert.False(p.OwnEffect));
     }
+    // The front fans on their own are drawn as an own effect; driven, the listing offers Direct alone, so they are lit like any direct device; through OpenRGB as today.
+    [Fact] public void The_front_fans_on_their_own_resolve_as_own_effect()
+    {
+        string[] fronts=["front1","front2","front3"];
+        List<DeviceView> With(string? route,PaintKind kind)=>Rig().Select(d=>d.Name=="Corsair Lighting Node Pro"?d with{Fans=route,Kind=kind}:d).ToList();
+        var own=DeskPictures.Resolve(DeskPictures.OwnerRig,With(FanRoutes.Own,PaintKind.Direct));
+        foreach(var id in fronts) Assert.True(own.Parts.Single(p=>p.Part.Id==id).OwnEffect,id);
+        Assert.False(own.Parts.Single(p=>p.Part.Id=="keyboard").OwnEffect);
+        Assert.False(own.Parts.Single(p=>p.Part.Id=="fan1").OwnEffect);
+        var driven=DeskPictures.Resolve(DeskPictures.OwnerRig,With(FanRoutes.Driven,PaintKind.Direct));
+        Assert.All(driven.Parts.Where(p=>fronts.Contains(p.Part.Id)),p=>Assert.False(p.OwnEffect));
+        var openrgb=DeskPictures.Resolve(DeskPictures.OwnerRig,With(FanRoutes.OpenRgb,PaintKind.Hardware));   // own effect through Rainbow Wave, as today
+        Assert.All(openrgb.Parts.Where(p=>fronts.Contains(p.Part.Id)),p=>Assert.True(p.OwnEffect));
+    }
     [Fact] public void Every_part_resolves_to_its_device_and_zone()
     {
         var s=DeskPictures.Resolve(DeskPictures.OwnerRig,Rig());

@@ -76,6 +76,17 @@ public static class LightingConflicts
     }
     [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint access,[MarshalAs(UnmanagedType.Bool)]bool inherit,int pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,EntryPoint="QueryFullProcessImageNameW")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool QueryFullProcessImageName(SafeProcessHandle process,uint flags,StringBuilder name,ref int size);
+    // Lighting 6: bare names starting "iCUE" or "Corsair" (any case) that Classify does not already name, distinct, in ordinal order. Never a conflict.
+    public static IReadOnlyList<string> CorsairNamed(IEnumerable<RunningProcess> processes)
+    {
+        var names=new SortedSet<string>(StringComparer.Ordinal);
+        foreach(var p in processes)
+        {
+            var n=Bare(p.Name);
+            if((n.StartsWith("iCUE",StringComparison.OrdinalIgnoreCase)||n.StartsWith("Corsair",StringComparison.OrdinalIgnoreCase))&&Classify(p,null,null)==null) names.Add(n);
+        }
+        return [..names];
+    }
     static string Bare(string name)=>name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?name[..^4]:name;
     static bool Is(string name,string expected)=>string.Equals(name,expected,StringComparison.OrdinalIgnoreCase);
     static LightingConflict? Classify(RunningProcess p,int? ownOpenRgbPid,(int Id,DateTime Started)? ownEnded)

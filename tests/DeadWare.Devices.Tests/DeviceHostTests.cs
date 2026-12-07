@@ -78,6 +78,9 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     // never listed.
     sealed class Scanner(Func<int?,IReadOnlyList<LightingConflict>> f,Func<int?,(int Id,DateTime Started)?,(IReadOnlyList<LightingConflict> Found,bool Listed)>? f2=null):IConflictScanner
     {
+        // Lighting 6: the Corsair-named programs every scan hands on; a test sets them.
+        public volatile IReadOnlyList<string> Names=[];
+        public IReadOnlyList<string> CorsairNames=>Names;
         public IReadOnlyList<LightingConflict> Scan(int? pid,(int Id,DateTime Started)? ended,out bool listed)
         {
             if(f2 is null){listed=false;return f(pid);}
@@ -104,14 +107,15 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     // Lighting 5: with a detector, each launch records what it read (launchDetector) after beforeLaunch, which a test may set. ConfigDir is
     // configDir ("" unless a test gives a temp folder), so no host test can reach a real OpenRGB.json at its stop; the engine's folder stays.
     // callClock (fix wave 5b): the clock of the 3 s OpenRGB call bound; real time unless a test gives one.
-    DeviceHost Build(bool startup=false,string? exePath=null,Action<OpenRgbEngine>? beforeHost=null,Func<string,DeadWare.UpdateCore.LocationProtection>? folderCheck=null,string? startupFailure=null,LightingStore? store=null,HostLog? hostLog=null,IKeyPressSource? keys=null,IEverydaySignals? signals=null,IInputClock? input=null,AeroxMouse? mouse=null,Func<int,CancellationToken,Task<bool>>? portOpen=null,IHub? hub=null,HubDetector? detector=null,string configDir="",TimeProvider? callClock=null)
+    DeviceHost Build(bool startup=false,string? exePath=null,Action<OpenRgbEngine>? beforeHost=null,Func<string,DeadWare.UpdateCore.LocationProtection>? folderCheck=null,string? startupFailure=null,LightingStore? store=null,HostLog? hostLog=null,IKeyPressSource? keys=null,IEverydaySignals? signals=null,IInputClock? input=null,AeroxMouse? mouse=null,Func<int,CancellationToken,Task<bool>>? portOpen=null,IHub? hub=null,HubDetector? detector=null,string configDir="",TimeProvider? callClock=null,INode? node=null)
     {
         var log=hostLog??this.log;
-        Action<string>? prepare=detector is null?null:_=>{Volatile.Read(ref beforeLaunch)?.Invoke();var on=detector.Launching();lock(launchDetector)launchDetector.Add(on);};
+        // Lighting 6: each launch also records what it wrote for the box's detector (nodeLaunchDetector).
+        Action<string>? prepare=detector is null?null:_=>{Volatile.Read(ref beforeLaunch)?.Invoke();var on=detector.Launching();lock(launchDetector)launchDetector.Add(on);lock(nodeLaunchDetector)nodeLaunchDetector.Add((detector.LaunchedOn,detector.NodeLaunchedOn));};
         var engine=new OpenRgbEngine(exePath??exe,@"C:\cfg\openrgb",runner,portOpen??((_,_)=>Task.FromResult(true)),time,log,folderCheck,prepareConfig:prepare);
         built=engine;
         beforeHost?.Invoke(engine);
-        var scanner=new Scanner(_=>[],(pid,ended)=>
+        var scanner=builtScanner=new Scanner(_=>[],(pid,ended)=>
         {
             Interlocked.Increment(ref scans);
             Volatile.Read(ref scanHold)?.Park();
@@ -121,7 +125,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
             return (found,ended is{} e&&LightingConflicts.Listed(live,e));
         });
         var options=new HostOptions(exePath??exe,configDir,lightingPath,Path.Combine(dir,"logs"),startup,"S-1-5-21-1",1);
-        return host=new DeviceHost(options,store??new LightingStore(lightingPath),engine,()=>session,scanner,time,log,startupFailure,callClock:callClock,keys:keys,signals:signals,input:input,mouse:mouse,hub:hub,detector:detector);
+        return host=new DeviceHost(options,store??new LightingStore(lightingPath),engine,()=>session,scanner,time,log,startupFailure,callClock:callClock,keys:keys,signals:signals,input:input,mouse:mouse,hub:hub,detector:detector,node:node);
     }
     void Start(DeviceHost h)=>run=h.RunAsync(CancellationToken.None);
     // Fake time AdvanceUntil may move without its condition before it fails, so a host cadence that slows down fails the test instead of
@@ -498,6 +502,17 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Clone_keeps_fans()
+    {
+        File.WriteAllText(lightingPath,"{\"Version\":6,\"Fans\":{\"Mode\":\"driven\",\"Effect\":\"gears\"}}");
+        var h=await Running();
+        Assert.True((await Send(h,new SetBrightnessRequest(40))).Ok);
+        Assert.Equal("driven",h.State.Settings.Fans.Mode);Assert.Equal("gears",h.State.Settings.Fans.Effect);
+        var text=File.ReadAllText(lightingPath);
+        Assert.Contains("\"Mode\": \"driven\"",text);Assert.Contains("\"Effect\": \"gears\"",text);Assert.Contains("\"Version\": 6",text);
+    }
+
+    [Fact]
     public async Task Other_changes_keep_device_tuning()
     {
         File.WriteAllText(lightingPath,"{\"Version\":2,\"Devices\":{\"k|1\":{\"Brightness\":70}}}");
@@ -574,7 +589,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     [Fact]
     public async Task Newer_lighting_json_is_used_but_never_saved()
     {
-        const string json="{\"Version\":6,\"Brightness\":40,\"DefaultColor\":\"#112233\",\"Layout\":{\"Desk\":\"L\"}}";
+        const string json="{\"Version\":7,\"Brightness\":40,\"DefaultColor\":\"#112233\",\"Layout\":{\"Desk\":\"L\"}}";
         File.WriteAllText(lightingPath,json);
         var h=await Running();
         Assert.Equal(40,h.State.Settings.Brightness);
@@ -590,7 +605,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     [Fact]
     public async Task Newer_lighting_json_this_build_cannot_use_runs_on_defaults_and_says_so()
     {
-        const string json="{\"Version\":6,\"Brightness\":500,\"DefaultColor\":\"#112233\"}";
+        const string json="{\"Version\":7,\"Brightness\":500,\"DefaultColor\":\"#112233\"}";
         File.WriteAllText(lightingPath,json);
         var h=await Running();
         Assert.Contains(DeviceHost.NewerDefaultsNote,h.State.Message);
@@ -1737,7 +1752,7 @@ public sealed partial class DeviceHostTests : IAsyncLifetime
     static readonly string ApexKey=LightingKeys.Device("SERIAL-4",@"HID: \\?\HID#FAKE-1");
     static readonly string DramKey=LightingKeys.Device("SERIAL-1","I2C: FAKE-1");
     static readonly string MouseKey=AeroxIdentity.Key;   // lighting 4: the cable mouse is listed under its fixed key
-    static readonly string NodeKey=LightingKeys.Device("SERIAL-7",@"HID: \\?\HID#FAKE-4");
+    static readonly string NodeKey="nodepro";   // Lighting 6: the one Node Pro is listed under the fans' fixed key
     bool ApexShows(Rgb c){try{return LastLeds(Apex).All(x=>x==c);}catch(InvalidOperationException){return false;}}
     void DropApexMatrix()=>session.Controllers[Apex]=session.Controllers[Apex] with{Zones=session.Controllers[Apex].Zones.Select(z=>z with{Matrix=null}).ToList()};
     // Each preview frame whole, per-light colours included.

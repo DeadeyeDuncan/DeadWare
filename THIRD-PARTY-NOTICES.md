@@ -30,7 +30,9 @@ DeadWare's MIT license applies to original DeadWare code. Included dependencies 
 
 Corsair iCUE LINK protocol details were learned from public documentation and source of OpenLinkHub (Nikola Jurkovic, GPL-3.0), OpenRGB's CorsairICueLink controller (Aiden Vigue, Adam Honse, Nikola Jurkovic; GPL-2.0-or-later), FanControl.CorsairLink (Evan Mulawski) and liquidctl's Commander Core protocol notes (GPL-3.0). No code from these projects is included. Corsair, iCUE and iCUE LINK are trademarks of Corsair; DeadWare is not affiliated with or endorsed by Corsair.
 
-`DeadWare.Devices.exe` uses HidSharp (listed above) directly, to talk to the hub.
+Corsair Lighting Node Pro protocol details were learned from public documentation and source of OpenRGB's CorsairLightingNode controller (GPL-2.0-or-later), liquidctl (GPL-3.0), OpenLinkHub (Nikola Jurkovic, GPL-3.0) and the CorsairLightingProtocol project (Legion2). No code and no tests from these projects are included. The front fans' effects are DeadWare's own. Corsair is a trademark of Corsair; DeadWare is not affiliated with or endorsed by Corsair.
+
+`DeadWare.Devices.exe` uses HidSharp (listed above) directly, to talk to the hub and to the Lighting Node Pro.
 
 OpenRGB itself isn't distributed with DeadWare. DeadWare talks to a copy of OpenRGB that you install, over OpenRGB's network SDK.
 

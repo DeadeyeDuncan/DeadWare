@@ -12,7 +12,7 @@ namespace DeadWare.Devices.Tests;
 // thread with a clock of its own that never moves; the detector goes to a temp OpenRGB.json. No test reaches a real hub or lock.
 public sealed partial class DeviceHostTests
 {
-    const string SessionEndLine="session ending: handing the hub back",AnsweredLine="session ending: answering the window";
+    const string SessionEndLine="session ending: handing the devices back",AnsweredLine="session ending: answering the window";
     // Fix wave 5b (D4): the answer's own line is written on the stop's thread just before the answer completes, so the detector's line
     // before it proves the write came first, on every run.
     void DetectorBeforeAnswer(){var lines=AllLines();var d=Array.IndexOf(lines,"openrgb hub detector: on (at stop)");Assert.InRange(d,0,Array.IndexOf(lines,AnsweredLine)-1);}

@@ -16,7 +16,7 @@ public class ICueLinesTests
     [Fact] public void The_texts_are_the_designs()
     {
         Assert.Equal("iCUE",ICueLines.Heading);
-        Assert.Equal("iCUE and DeadWare can't both drive the hub. iCUE stays installed; these three things only need to be off. DeadWare shows them and never changes them for you.",ICueLines.Lead);
+        Assert.Equal("iCUE and DeadWare can't both drive the hub or the front fans. iCUE stays installed; these three things only need to be off. DeadWare shows them and never changes them for you.",ICueLines.Lead);
         Assert.Equal("iCUE is not installed on this PC.",ICueLines.NotInstalled);
         Assert.Equal(["CorsairService","CorsairDeviceControlService","CorsairDeviceListerService"],ICueLines.Services);
     }

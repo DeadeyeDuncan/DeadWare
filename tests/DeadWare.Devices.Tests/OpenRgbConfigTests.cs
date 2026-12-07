@@ -18,8 +18,23 @@ public sealed class OpenRgbConfigTests:IDisposable
 
     // F4 item 6: the same pass caps OpenRGB's own logs at 2 files, the run in progress and the one before it (LogManager.file_count_limit, which LogManager::configure reads only as
     // an integer), whether there is no file, a file without a LogManager section or one with other LogManager keys.
-    const string Minimal="{\"Detectors\":{\"detectors\":{\"SteelSeries Aerox 9 Wireless\":false,\"Corsair iCUE Link System Hub\":true}},\"LogManager\":{\"file_count_limit\":2}}";
+    const string Minimal="{\"Detectors\":{\"detectors\":{\"SteelSeries Aerox 9 Wireless\":false,\"Corsair iCUE Link System Hub\":true,\"Corsair Lighting Node Pro\":true}},\"LogManager\":{\"file_count_limit\":2}}";
     int LogLimit()=>Saved()["LogManager"]!["file_count_limit"]!.GetValue<int>();
+
+    // Final review D7: what Program's prepare callback runs before every launch. One Launching() read decides both detectors, and the file gets what
+    // the detector then records, so the host's LaunchedOn and NodeLaunchedOn always say how the OpenRGB that runs was started.
+    [Theory]
+    [InlineData(true,true)][InlineData(true,false)][InlineData(false,true)][InlineData(false,false)]
+    public void A_launch_writes_both_detectors_as_the_detector_records_them(bool hubOn,bool nodeOn)
+    {
+        var detector=new HubDetector{On=hubOn,NodeOn=nodeOn};
+        OpenRgbConfig.PrepareLaunch(dir,log,detector);
+        var detectors=Saved()["Detectors"]!["detectors"]!;
+        Assert.Equal(hubOn,detector.LaunchedOn);
+        Assert.Equal(nodeOn,detector.NodeLaunchedOn);
+        Assert.Equal(hubOn,(bool)detectors["Corsair iCUE Link System Hub"]!);
+        Assert.Equal(nodeOn,(bool)detectors["Corsair Lighting Node Pro"]!);
+    }
 
     [Fact] public void Fresh_folder_gets_only_the_disabled_detector_and_the_log_cap()
     {
@@ -159,6 +174,64 @@ public sealed class OpenRgbConfigTests:IDisposable
         Assert.Contains("openrgb hub detector couldn't be set on",LogText());
         Assert.False(HubKey());
         Assert.Empty(Directory.GetFiles(dir,"*.tmp"));
+    }
+
+    // Lighting 6: the same launch also writes OpenRGB's detector for the Lighting Node Pro, off while DeadWare's own driver has the box.
+    bool? NodeKey()=>(bool?)Saved()["Detectors"]!["detectors"]!["Corsair Lighting Node Pro"];
+
+    [Fact] public void The_node_detector_is_written_off_and_on_again()
+    {
+        OpenRgbConfig.Prepare(dir,log,true,false);
+        Assert.False(NodeKey());
+        Assert.True(HubKey());
+        Assert.Contains("openrgb node pro detector: off",LogText());
+        OpenRgbConfig.Prepare(dir,log,true,true);
+        Assert.True(NodeKey());
+        Assert.Contains("openrgb node pro detector: on",LogText());
+    }
+
+    [Fact] public void Detector_on_writes_both_keys_and_keeps_the_rest()
+    {
+        File.WriteAllText(File_,"{\"Theme\":\"dark\",\"Detectors\":{\"detectors\":{\"Corsair Lighting Node Pro\":false,\"Some Other Device\":false,\"Another Device\":true,\"Corsair iCUE Link System Hub\":false}},\"LogManager\":{\"file_count_limit\":2}}");
+        OpenRgbConfig.HubDetectorOn(dir,log);
+        var saved=Saved();
+        var detectors=saved["Detectors"]!["detectors"]!;
+        Assert.True((bool)detectors["Corsair iCUE Link System Hub"]!);
+        Assert.True((bool)detectors["Corsair Lighting Node Pro"]!);
+        Assert.False((bool)detectors["Some Other Device"]!);
+        Assert.True((bool)detectors["Another Device"]!);
+        Assert.Equal("dark",(string?)saved["Theme"]);
+        Assert.Contains("openrgb hub detector: on (at stop)",LogText());
+        Assert.Contains("openrgb node pro detector: on (at stop)",LogText());
+    }
+
+    [Fact] public void A_missing_node_key_is_left_missing_at_stop()
+    {
+        File.WriteAllText(File_,"{\"Detectors\":{\"detectors\":{\"Corsair iCUE Link System Hub\":false}}}");
+        OpenRgbConfig.HubDetectorOn(dir,log);
+        var detectors=Saved()["Detectors"]!["detectors"]!.AsObject();
+        Assert.True(HubKey());
+        Assert.False(detectors.ContainsKey("Corsair Lighting Node Pro"));
+        Assert.Contains("openrgb hub detector: on (at stop)",LogText());
+        Assert.DoesNotContain("node pro detector",LogText());
+    }
+
+    [Fact] public void The_detector_records_both_flags_per_launch()
+    {
+        var detector=new HubDetector();
+        Assert.True(detector.NodeOn);
+        Assert.True(detector.NodeLaunchedOn);
+        detector.NodeOn=false;
+        Assert.True(detector.NodeLaunchedOn); // no launch since
+        Assert.True(detector.Launching());
+        Assert.False(detector.NodeLaunchedOn);
+        Assert.True(detector.LaunchedOn);
+        detector.NodeOn=true;
+        Assert.False(detector.NodeLaunchedOn); // no launch since
+        detector.On=false;
+        Assert.False(detector.Launching());
+        Assert.True(detector.NodeLaunchedOn);
+        Assert.False(detector.LaunchedOn);
     }
 
     [Fact] public void The_detector_records_what_each_launch_used()

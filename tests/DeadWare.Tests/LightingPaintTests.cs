@@ -281,6 +281,23 @@ public class LightingPaintTests
         kb=Kb("Direct","Spectrum");Both(true);
         s.Devices[kb.Key].Mode!.Kind=DeviceModes.Static;Both(false);
     }
+    // Lighting 6, Task 11: the fans' scene moving is the host's to judge, so a driven fans view counts as moving, and shows lights whatever LightsOn is.
+    [Fact]
+    public void A_driven_fans_view_animates_and_shows_lights()
+    {
+        s.Effect.Kind="Static";
+        var node=new LightingDevice("nodepro","Corsair Lighting Node Pro",4,[new(0,"Corsair Channel 1",48)],["Direct"],0);
+        DeviceView Fans(string? route)=>LightingPaint.View(s,node) with{Fans=route};
+        Assert.False(LightingPaint.Animating(s,[Fans(null)]));Assert.False(LightingPaint.ShowsLights(s,[Fans(null)]));
+        Assert.False(LightingPaint.Animating(s,[Fans(FanRoutes.OpenRgb)]));Assert.False(LightingPaint.ShowsLights(s,[Fans(FanRoutes.OpenRgb)]));
+        Assert.False(LightingPaint.Animating(s,[Fans(FanRoutes.Own)]));Assert.False(LightingPaint.ShowsLights(s,[Fans(FanRoutes.Own)]));
+        Assert.True(LightingPaint.Animating(s,[Fans(FanRoutes.Driven)]));Assert.True(LightingPaint.ShowsLights(s,[Fans(FanRoutes.Driven)]));
+        Assert.True(LightingPaint.Animating(s,new DeviceView?[]{null,Fans(FanRoutes.Driven)}));
+        s.LightsOn=false;
+        Assert.True(LightingPaint.ShowsLights(s,[Fans(FanRoutes.Driven)]));                                              // a dark frame clears the rings
+        Assert.False(LightingPaint.Animating(s,[Fans(FanRoutes.Driven)]));                                               // nothing moves when the lights are off
+        Assert.False(LightingPaint.ShowsLights(s,[Fans(FanRoutes.Own)]));
+    }
     // Whole-branch review 1, D3: a null view, as a damaged state over the pipe could hold, is skipped, not dereferenced.
     [Fact]
     public void Animating_skips_a_null_view()

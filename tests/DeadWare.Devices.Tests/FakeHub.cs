@@ -6,6 +6,16 @@ using Xunit;
 
 namespace DeadWare.Devices.Tests;
 
+// Lighting 6: ITestLock is what the fake transports need of it (the box's fake shares the lock with the hub's), and FakeHubLock records each hold on
+// its clock (the real time when none is given: only a test that passes one reads the times).
+interface ITestLock:IHubLock
+{
+    bool Held{get;}
+    string? NotHeldHere(string what,out int unit);
+    void Fail(string why);
+    void Check();
+}
+
 // Lighting 5: the shared Corsair lock as the hub worker sees it. Busy (another program holds it) refuses an Enter: a skipped round. Problem
 // refuses it too and says why (the lock could not be made). It fails the test on an Enter while a thread of ours holds it: by the holder (the
 // Win32 mutex is recursive per thread, so one Exit would leave it held) or by another thread (the worker makes every Enter on its own thread);
@@ -13,9 +23,14 @@ namespace DeadWare.Devices.Tests;
 // The worker catches every exception inside a step, so a failure here, or one FakeHubTransport reports, also sticks: from then on every recorded
 // value (Held, Enters, Exits, and the transport's records) fails the test again when it is read. HubCoreTests' Settled() reads Held, so a
 // failure the worker swallowed still fails the test.
-sealed class FakeHubLock:IHubLock
+sealed class FakeHubLock:ITestLock
 {
     readonly object sync=new();
+    readonly TimeProvider clock;
+    readonly List<(DateTimeOffset Enter,DateTimeOffset Exit)> holds=new();
+    DateTimeOffset enteredAt;
+    TimeSpan longest;
+    public FakeHubLock(TimeProvider? clock=null){this.clock=clock??TimeProvider.System;}
     int enters,exits,owner;
     bool held;
     string? failure;
@@ -25,16 +40,41 @@ sealed class FakeHubLock:IHubLock
     public int Enters{get{lock(sync){Check();return enters;}}}
     public int Exits{get{lock(sync){Check();return exits;}}}
     public bool Held{get{lock(sync){Check();return held;}}}
+    // The longest the lock was held between an Enter and its Exit, on the clock given to the constructor.
+    public TimeSpan LongestHeld{get{lock(sync){Check();return longest;}}}
+    // The (enter, exit) times of every finished hold, in order.
+    public List<(DateTimeOffset Enter,DateTimeOffset Exit)> Holds{get{lock(sync){Check();return holds.ToList();}}}
+
+    // Final review D6: each Enter's wait limit in milliseconds, in order.
+    public List<int> Limits{get{lock(sync){Check();return limits.ToList();}}}
+    readonly List<int> limits=new();
+    DateTimeOffset? otherUntil;
+    // Final review D6: another program holds the lock until this time on the clock given to the constructor, which must then be a
+    // FakeTimeProvider. An Enter made before it waits on that fake clock, as WaitOne(limitMs) would: it advances the clock to this time and
+    // succeeds when that is within its limit, else advances the clock by its limit and is refused. Busy still refuses at once without waiting.
+    public DateTimeOffset? OtherHoldsUntil{get{lock(sync)return otherUntil;}set{lock(sync)otherUntil=value;}}
 
     public bool Enter(int limitMs)
     {
+        TimeSpan wait;
+        bool refused;
         lock(sync)
         {
             if(held) Fail(owner==Environment.CurrentManagedThreadId
                 ?"the Corsair lock was entered again by the thread that holds it (the mutex is recursive: one Exit would leave it held)"
                 :"the Corsair lock was entered by another thread while a thread of ours held it (the worker makes every Enter on its own thread)");
+            limits.Add(limitMs);
             if(Busy||problem is not null) return false;
-            held=true;owner=Environment.CurrentManagedThreadId;enters++;
+            var left=otherUntil is{} until?until-clock.GetUtcNow():TimeSpan.Zero;
+            var limit=TimeSpan.FromMilliseconds(limitMs);
+            refused=left>limit;
+            wait=left<=TimeSpan.Zero?TimeSpan.Zero:refused?limit:left;
+        }
+        if(wait>TimeSpan.Zero) ((FakeTimeProvider)clock).Advance(wait);
+        if(refused) return false;
+        lock(sync)
+        {
+            held=true;owner=Environment.CurrentManagedThreadId;enters++;enteredAt=clock.GetUtcNow();
             return true;
         }
     }
@@ -46,11 +86,12 @@ sealed class FakeHubLock:IHubLock
             if(!held) Fail("the Corsair lock was let go while not held");
             if(owner!=Environment.CurrentManagedThreadId) Fail("the Corsair lock was let go by another thread than the one that entered it");
             held=false;exits++;
+            var now=clock.GetUtcNow();holds.Add((enteredAt,now));if(now-enteredAt>longest) longest=now-enteredAt;
         }
     }
 
     // Null when the calling thread holds the lock, else what `what` (a hub write, a hub read) now breaks. unit: the lock unit it is in.
-    internal string? NotHeldHere(string what,out int unit)
+    public string? NotHeldHere(string what,out int unit)
     {
         lock(sync)
         {
@@ -60,13 +101,13 @@ sealed class FakeHubLock:IHubLock
     }
 
     // Fails the test now and keeps the first reason, so the failure outlives code that catches it.
-    internal void Fail(string why)
+    public void Fail(string why)
     {
         lock(sync) failure??=why;
         Assert.Fail(why);
     }
 
-    internal void Check()
+    public void Check()
     {
         string? f;
         lock(sync) f=failure;
@@ -124,7 +165,7 @@ sealed class FakeHubTransport:IHubTransport
     const int ChunkBytes=508;
 
     readonly FakeTimeProvider time;
-    readonly FakeHubLock corsairLock;
+    readonly ITestLock corsairLock;
     readonly object sync=new();
     readonly List<byte[]> writes=new();
     readonly List<int> limits=new();
@@ -141,7 +182,7 @@ sealed class FakeHubTransport:IHubTransport
     TimeSpan latency;
     Exception? throwOnRead;
 
-    public FakeHubTransport(FakeTimeProvider time,FakeHubLock corsairLock)
+    public FakeHubTransport(FakeTimeProvider time,ITestLock corsairLock)
     {
         this.time=time;this.corsairLock=corsairLock;
         parts=new(sync){[1]=(0x0F,0x00),[2]=(0x0F,0x00),[3]=(0x0F,0x00),[13]=(0x11,0x02)};

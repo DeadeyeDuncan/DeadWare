@@ -90,6 +90,8 @@ internal sealed class SettingsPage : Page
     private readonly StackPanel conflictLines = new() { Spacing = 4 };
     // The Corsair iCUE LINK hub, iCUE and DeadLight headings between the folder message and Conflicts.
     private readonly HubSection hubSection;
+    // The front fans heading, placed by the hub's heading and before the iCUE and DeadLight headings.
+    private readonly FanSection fanSection;
     private (string Text, bool Caution)[]? conflictsShown;
     // scanned: the last local scan's conflicts, kept while lighting is off. followingHost: whether the section last showed the
     // host's list rather than a local scan's; null until it has shown either. protectionFor: the path the folder message is for, and
@@ -117,6 +119,8 @@ internal sealed class SettingsPage : Page
         suggestions = new AppSuggestions(session);
         editor = new LineStyleEditor(session);
         hubSection = new HubSection(session, () => XamlRoot, new WindowsHubFacts());
+        fanSection = new FanSection(session, () => XamlRoot);
+        hubSection.PlaceAfterHub(fanSection.Root);
         // The banner is a polite live region, so a screen reader reads a new status without moving focus.
         AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         panels = [Monitoring(), Appearance(), Widget(), Popouts(), Startup(), History(), Lighting()];
@@ -586,6 +590,7 @@ internal sealed class SettingsPage : Page
         lightingOnScreen = onScreen;
         // The hub's sequence is stepped on every tick; the helper's changes and the iCUE and DeadLight facts are followed only while on screen.
         hubSection.Update(onScreen, FactConflicts());
+        fanSection.Update(onScreen);
         if (!onScreen) return;
         RefreshProtection(force: cameOn);
         FollowConflicts(rescan: cameOn);

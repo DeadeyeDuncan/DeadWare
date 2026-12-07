@@ -10,10 +10,14 @@ internal sealed class ProcessConflictScanner(HostLog? log=null,Func<IReadOnlyLis
 {
     readonly object gate=new();
     string? lastLine;
+    IReadOnlyList<string> corsairNames=[];
+    public IReadOnlyList<string> CorsairNames{get{lock(gate) return corsairNames;}}
     public IReadOnlyList<LightingConflict> Scan(int? ownOpenRgbPid,(int Id,DateTime Started)? ended,out bool endedListed)
     {
         var processes=listing is null?LightingConflicts.RunningProcesses():listing();
         endedListed=ended is{} e&&LightingConflicts.Listed(processes,e);
+        var named=LightingConflicts.CorsairNamed(processes);
+        lock(gate) corsairNames=named;
         if(log is not null)
         {
             var line=LightingConflicts.ForeignOpenRgbLine(processes,ownOpenRgbPid,ended);

@@ -42,6 +42,19 @@ public sealed class ProcessConflictScannerTests:IDisposable
     }
 
     [Fact]
+    public void The_scan_hands_on_the_corsair_names()
+    {
+        var scanner=new ProcessConflictScanner(log,()=>listed);
+        Assert.Empty(scanner.CorsairNames);
+        listed=[new(300,"CorsairCpuIdService",null),new(301,"Notepad",null)];
+        Assert.Empty(scanner.Scan(null,null,out _));
+        Assert.Equal(["CorsairCpuIdService"],scanner.CorsairNames);
+        listed=[];
+        scanner.Scan(null,null,out _);
+        Assert.Empty(scanner.CorsairNames);
+    }
+
+    [Fact]
     public void Another_OpenRGB_is_logged_once_per_change_and_again_after_a_clean_scan()
     {
         var scanner=new ProcessConflictScanner(log,()=>listed);

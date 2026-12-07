@@ -862,7 +862,7 @@ public sealed partial class DeviceHostTests
     [InlineData("openrgb")]
     public async Task Settings_that_cannot_be_saved_refuse_both_directions(string mode)
     {
-        File.WriteAllText(lightingPath,"{\"Version\":6,\"Hub\":{\"Mode\":\""+mode+"\"}}");
+        File.WriteAllText(lightingPath,"{\"Version\":7,\"Hub\":{\"Mode\":\""+mode+"\"}}");
         var (h,hub,_)=OwnerHost();
         await Until(()=>h.State.Status==HostStatus.Running);
         Assert.Equal(mode,h.State.Settings.Hub.Mode);

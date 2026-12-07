@@ -124,17 +124,17 @@ public class LightingSettingsCodecTests
     [Fact]
     public void Newer_version_loads_what_it_can_without_quarantine()
     {
-        var r = LightingSettingsCodec.Read("{\"Version\":6,\"Brightness\":40,\"Effect\":{\"Name\":\"Wave\"}}");
+        var r = LightingSettingsCodec.Read("{\"Version\":7,\"Brightness\":40,\"Effect\":{\"Name\":\"Wave\"}}");
         Assert.True(r.Newer);
         Assert.False(r.Quarantine);
         Assert.Equal(40, r.Settings.Brightness);
-        Assert.Equal(6, r.Settings.Version);
+        Assert.Equal(7, r.Settings.Version);
     }
 
     [Fact]
     public void Newer_version_this_build_cannot_validate_loads_defaults_and_is_not_quarantined()
     {
-        var r = LightingSettingsCodec.Read("{\"Version\":6,\"Brightness\":150}");
+        var r = LightingSettingsCodec.Read("{\"Version\":7,\"Brightness\":150}");
         Assert.True(r.Newer);
         Assert.False(r.Quarantine);
         Assert.Equal(100, r.Settings.Brightness);
@@ -263,28 +263,28 @@ public class LightingSettingsCodecTests
     [Fact] public void Write_refuses_an_invalid_effect()=>Assert.Throws<InvalidDataException>(()=>LightingSettingsCodec.Write(new LightingSettings{Effect=new(){Kind="Plasma"}}));
     [Fact] public void A_newer_file_with_another_layout_shape_is_kept()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"DefaultColor":"#112233","Effect":"Plasma","Layout":{"Desk":"L"}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"DefaultColor":"#112233","Effect":"Plasma","Layout":{"Desk":"L"}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Equal(40,r.Settings.Brightness);Assert.Equal("Static",r.Settings.Effect.Kind);Assert.Empty(r.Settings.Layout.Zones);
     }
     [Fact] public void A_newer_file_with_a_wrong_typed_brightness_is_kept_on_defaults()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":"high"}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":"high"}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.NotNull(r.Error);Assert.Equal(100,r.Settings.Brightness);
     }
     [Fact] public void A_newer_file_whose_zone_colours_became_a_list_is_kept_on_defaults()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"ZoneColors":[]}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"ZoneColors":[]}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.NotNull(r.Error);Assert.Equal(100,r.Settings.Brightness);
     }
     [Fact] public void A_newer_file_with_a_layout_this_build_refuses_keeps_the_rest()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":80,"DefaultColor":"#112233","ZoneColors":{"a|1#0":{"Color":"#010203","ZoneName":"Z"}},"HardwareModes":{},"Layout":{"Version":2,"Zones":{},"Tower":{"At":{"X":0.1,"Y":0.3},"Members":[],"Excluded":[]},"Desk":[],"Unplaced":[]}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":80,"DefaultColor":"#112233","ZoneColors":{"a|1#0":{"Color":"#010203","ZoneName":"Z"}},"HardwareModes":{},"Layout":{"Version":2,"Zones":{},"Tower":{"At":{"X":0.1,"Y":0.3},"Members":[],"Excluded":[]},"Desk":[],"Unplaced":[]}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Equal(80,r.Settings.Brightness);Assert.Equal("#010203",r.Settings.ZoneColors["a|1#0"].Color);
         Assert.Equal(1,r.Settings.Layout.Version);Assert.Equal(DeskShape.LLeft,DeskLayouts.ShapeOf(r.Settings.Layout));Assert.Equal(new DeskPoint(0.14,0.3),r.Settings.Layout.Tower.At);
     }
     [Fact] public void A_newer_file_with_nine_wave_colours_keeps_the_rest()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":80,"DefaultColor":"#112233","ZoneColors":{},"HardwareModes":{},"Effect":{"Kind":"Wave","Wave":{"Colors":["#112233","#112233","#112233","#112233","#112233","#112233","#112233","#112233","#112233"]}}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":80,"DefaultColor":"#112233","ZoneColors":{},"HardwareModes":{},"Effect":{"Kind":"Wave","Wave":{"Colors":["#112233","#112233","#112233","#112233","#112233","#112233","#112233","#112233","#112233"]}}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Equal(80,r.Settings.Brightness);Assert.Equal("Static",r.Settings.Effect.Kind);Assert.Empty(r.Settings.Effect.Wave.Colors);
     }
     [Fact] public void A_current_file_with_a_layout_version_this_build_refuses_is_still_set_aside()=>Assert.True(LightingSettingsCodec.Read("""{"Version":1,"Brightness":80,"DefaultColor":"#112233","ZoneColors":{},"HardwareModes":{},"Layout":{"Version":2,"Zones":{},"Tower":{"At":{"X":0.1,"Y":0.3},"Members":[],"Excluded":[]},"Desk":[],"Unplaced":[]}}""").Quarantine);
@@ -339,20 +339,20 @@ public class LightingSettingsCodecTests
     [Fact]
     public void A_later_file_with_a_table_of_another_shape_is_still_read()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":7}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":7}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Null(r.Error);Assert.Equal(40,r.Settings.Brightness);Assert.Empty(r.Settings.Devices);
     }
     [Fact]
     public void A_later_file_with_an_unknown_mode_keeps_its_other_settings()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":{"k":{"Mode":{"Kind":"fire"}}}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Mode":{"Kind":"fire"}}}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Equal(40,r.Settings.Brightness);Assert.Empty(r.Settings.Devices);
     }
     // Whole-branch review 1, D1: when only a later file's device table is refused, its desk effect and layout are kept.
     [Fact]
     public void A_later_file_with_an_unknown_mode_keeps_its_effect_and_layout()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"DefaultColor":"#112233","ZoneColors":{},"HardwareModes":{},"Effect":{"Kind":"Wave","Wave":{"Speed":70,"AngleDeg":135,"Spread":20,"Colors":["#FF0000","#0000FF"]}},"Layout":{"Version":1,"Zones":{"a|1#0":{"X":0.25,"Y":0.75}},"Tower":{"At":{"X":0.1,"Y":0.3},"Members":["a|1"],"Excluded":[]},"Desk":[],"Unplaced":[]},"Devices":{"k":{"Mode":{"Kind":"ripple"}}}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"DefaultColor":"#112233","ZoneColors":{},"HardwareModes":{},"Effect":{"Kind":"Wave","Wave":{"Speed":70,"AngleDeg":135,"Spread":20,"Colors":["#FF0000","#0000FF"]}},"Layout":{"Version":1,"Zones":{"a|1#0":{"X":0.25,"Y":0.75}},"Tower":{"At":{"X":0.1,"Y":0.3},"Members":["a|1"],"Excluded":[]},"Desk":[],"Unplaced":[]},"Devices":{"k":{"Mode":{"Kind":"ripple"}}}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Null(r.Error);Assert.Equal(40,r.Settings.Brightness);Assert.Empty(r.Settings.Devices);
         Assert.Equal("Wave",r.Settings.Effect.Kind);Assert.Equal(135,r.Settings.Effect.Wave.AngleDeg);Assert.Equal(new[]{"#FF0000","#0000FF"},r.Settings.Effect.Wave.Colors);
         Assert.Equal(new DeskPoint(0.25,0.75),r.Settings.Layout.Zones["a|1#0"]);Assert.Equal(new[]{"a|1"},r.Settings.Layout.Tower.Members);
@@ -737,23 +737,23 @@ public class LightingSettingsCodecTests
         Assert.Null(LightingSettingsCodec.Read(json).Settings.Everyday.Shortcut);
     }
     [Fact]
-    public void A_version_6_file_is_newer_and_not_quarantined()
+    public void A_version_7_file_is_newer_and_not_quarantined()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":{"k":{"Keys":{"3":{"Name":"W","Color":"#112233"}}}},"Everyday":{"IdleOff":true},"Mouse":{"SleepMinutes":5}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Keys":{"3":{"Name":"W","Color":"#112233"}}}},"Everyday":{"IdleOff":true},"Mouse":{"SleepMinutes":5}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Null(r.Error);
         Assert.True(r.Settings.Everyday.IdleOff);Assert.Equal(5,r.Settings.Mouse.SleepMinutes);
     }
     [Fact]
     public void A_newer_file_with_a_misshapen_everyday_is_still_read()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Everyday":7,"Mouse":"x"}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Everyday":7,"Mouse":"x"}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Null(r.Error);
         Assert.Equal(40,r.Settings.Brightness);Assert.True(Everydays.IsDefault(r.Settings.Everyday));Assert.Null(r.Settings.Mouse.SleepMinutes);
     }
     [Fact]
     public void A_newer_file_with_values_this_build_refuses_in_everyday_or_mouse_keeps_the_rest()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Everyday":{"IdleMinutes":3},"Mouse":{"SleepMinutes":4}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Everyday":{"IdleMinutes":3},"Mouse":{"SleepMinutes":4}}""");
         Assert.True(r.Newer);Assert.False(r.Quarantine);Assert.Null(r.Error);
         Assert.Equal(40,r.Settings.Brightness);Assert.True(Everydays.IsDefault(r.Settings.Everyday));Assert.Null(r.Settings.Mouse.SleepMinutes);
     }
@@ -767,7 +767,7 @@ public class LightingSettingsCodecTests
     [Fact]
     public void A_newer_file_with_a_bad_idle_time_keeps_its_device_table()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":{"k":{"Brightness":70}},"Everyday":{"IdleMinutes":3}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Brightness":70}},"Everyday":{"IdleMinutes":3}}""");
         Assert.True(r.Newer);Assert.Null(r.Error);
         Assert.Equal(70,r.Settings.Devices["k"].Brightness);Assert.True(Everydays.IsDefault(r.Settings.Everyday));
     }
@@ -776,7 +776,7 @@ public class LightingSettingsCodecTests
     [Fact]
     public void A_newer_file_with_a_bad_device_table_loses_Everyday_and_Mouse_but_keeps_the_rest()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":{"k":{"Mode":{"Kind":"fire"}}},"Everyday":{"IdleOff":true},"Mouse":{"SleepMinutes":5}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Mode":{"Kind":"fire"}}},"Everyday":{"IdleOff":true},"Mouse":{"SleepMinutes":5}}""");
         Assert.True(r.Newer);Assert.Null(r.Error);
         Assert.Equal(40,r.Settings.Brightness);Assert.Empty(r.Settings.Devices);
         Assert.True(Everydays.IsDefault(r.Settings.Everyday));Assert.Null(r.Settings.Mouse.SleepMinutes);
@@ -903,6 +903,134 @@ public class LightingSettingsCodecTests
         Assert.Equal(v4.ReplaceLineEndings("\n"),LightingSettingsCodec.Write(r.Settings).ReplaceLineEndings("\n"));
     }
     [Fact]
+    public void A_0_23_file_is_written_exactly_as_before()
+    {
+        const string v5="""
+{
+  "Version": 5,
+  "LightsOn": false,
+  "Brightness": 40,
+  "DefaultColor": "#112233",
+  "ZoneColors": {},
+  "HardwareModes": {},
+  "Effect": {
+    "Kind": "Static",
+    "Wave": {
+      "Speed": 40,
+      "AngleDeg": 0,
+      "Spread": 50,
+      "Colors": []
+    },
+    "Breathing": {
+      "Speed": 40,
+      "AngleDeg": 0,
+      "Spread": 50,
+      "Colors": []
+    },
+    "Spectrum": {
+      "Speed": 40,
+      "AngleDeg": 0,
+      "Spread": 50,
+      "Colors": []
+    }
+  },
+  "Layout": {
+    "Version": 1,
+    "Zones": {},
+    "Tower": {
+      "At": {
+        "X": 0.14,
+        "Y": 0.3
+      },
+      "Members": [],
+      "Excluded": []
+    },
+    "Desk": [
+      {
+        "X": 0.28,
+        "Y": 0.55,
+        "W": 0.67,
+        "H": 0.35
+      },
+      {
+        "X": 0.05,
+        "Y": 0.15,
+        "W": 0.23,
+        "H": 0.75
+      }
+    ],
+    "Unplaced": [],
+    "Picture": null
+  },
+  "Devices": {
+    "k|1": {
+      "Brightness": null,
+      "Correction": null,
+      "Mode": null,
+      "Layers": [
+        {
+          "Kind": "fade",
+          "Color": "#38E9FF",
+          "Effect": "wave",
+          "Speed": 40,
+          "DurationMs": 600,
+          "Strength": 100,
+          "Mix": "add",
+          "Lights": [
+            {
+              "Index": 1,
+              "Name": "W"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "Everyday": {
+    "Shortcut": {
+      "Modifiers": 3,
+      "Key": 76
+    },
+    "IdleOff": true,
+    "IdleMinutes": 10,
+    "LockOff": false
+  },
+  "Mouse": {
+    "SleepMinutes": 5
+  },
+  "Hub": {
+    "Mode": "driven",
+    "Stop": null,
+    "Parts": [
+      {
+        "Channel": 1,
+        "Type": 15,
+        "Model": 0
+      },
+      {
+        "Channel": 2,
+        "Type": 15,
+        "Model": 0
+      },
+      {
+        "Channel": 3,
+        "Type": 15,
+        "Model": 0
+      },
+      {
+        "Channel": 13,
+        "Type": 17,
+        "Model": 2
+      }
+    ]
+  }
+}
+""";
+        var r=LightingSettingsCodec.Read(v5);
+        Assert.False(r.Newer);Assert.Null(r.Error);Assert.Equal("driven",r.Settings.Hub.Mode);Assert.True(DeadWare.Core.Fans.IsDefault(r.Settings.Fans));
+        Assert.Equal(v5.ReplaceLineEndings("\n"),LightingSettingsCodec.Write(r.Settings).ReplaceLineEndings("\n"));
+    }
+    [Fact]
     public void Driven_writes_version_5_and_the_mode_as_text()
     {
         var json=LightingSettingsCodec.Write(WithHub("driven"));
@@ -955,14 +1083,14 @@ public class LightingSettingsCodecTests
     [Fact]
     public void A_newer_file_with_a_misshapen_hub_is_still_read()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Hub":[1,2]}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Hub":[1,2]}""");
         Assert.True(r.Newer);Assert.Null(r.Error);Assert.False(r.Quarantine);
         Assert.Equal(40,r.Settings.Brightness);Assert.Equal("openrgb",r.Settings.Hub.Mode);
     }
     [Fact]
     public void A_newer_file_with_a_hub_mode_this_build_refuses_keeps_its_device_table()
     {
-        var r=LightingSettingsCodec.Read("""{"Version":6,"Brightness":40,"Devices":{"k":{"Brightness":70}},"Hub":{"Mode":"leaveAlone"}}""");
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Brightness":70}},"Hub":{"Mode":"leaveAlone"}}""");
         Assert.True(r.Newer);Assert.Null(r.Error);
         Assert.Equal(70,r.Settings.Devices["k"].Brightness);Assert.Equal("openrgb",r.Settings.Hub.Mode);
     }
@@ -971,5 +1099,84 @@ public class LightingSettingsCodecTests
     {
         var r=LightingSettingsCodec.Read("""{"Version":5,"Hub":{"Mode":"leaveAlone"}}""");
         Assert.True(r.Quarantine);Assert.NotNull(r.Error);
+    }
+    // Lighting step 6: Fans is written only while it differs from its default, and the version is 6 only while the fans' mode is not openrgb.
+    [Fact]
+    public void A_default_fans_member_is_not_written()
+    {
+        var json=LightingSettingsCodec.Write(new LightingSettings{Brightness=40});
+        Assert.DoesNotContain("\"Fans\"",json);Assert.Contains("\"Version\": 1,",json);
+    }
+    [Fact]
+    public void Empty_inner_settings_count_as_default()
+    {
+        var s=new LightingSettings{Brightness=40};
+        s.Fans.Settings["gears"]=new();
+        Assert.DoesNotContain("\"Fans\"",LightingSettingsCodec.Write(s));
+    }
+    [Fact]
+    public void Driven_writes_version_6_and_the_mode_as_text()
+    {
+        var s=new LightingSettings{Brightness=40};s.Fans.Mode="driven";
+        var json=LightingSettingsCodec.Write(s);
+        Assert.Contains("\"Version\": 6,",json);Assert.Contains("\"Fans\": {",json);Assert.Contains("\"Mode\": \"driven\"",json);
+        var back=LightingSettingsCodec.Read(json);
+        Assert.False(back.Newer);Assert.Null(back.Error);Assert.Equal("driven",back.Settings.Fans.Mode);
+    }
+    [Fact]
+    public void Choices_with_the_switch_off_are_written_at_the_earlier_version()
+    {
+        var s=new LightingSettings{Brightness=40};s.Fans.Effect="gears";
+        var json=LightingSettingsCodec.Write(s);
+        Assert.Contains("\"Fans\": {",json);Assert.Contains("\"Effect\": \"gears\"",json);Assert.Contains("\"Version\": 1,",json);
+        s.Hub.Mode="driven";
+        Assert.Contains("\"Version\": 5,",LightingSettingsCodec.Write(s));
+    }
+    [Fact]
+    public void Back_to_openrgb_writes_the_earlier_version_for_the_fans()
+    {
+        var s=new LightingSettings{Brightness=40};s.Fans.Mode="driven";
+        Assert.Contains("\"Version\": 6,",LightingSettingsCodec.Write(s));
+        s.Fans.Mode="openrgb";
+        Assert.Contains("\"Version\": 1,",LightingSettingsCodec.Write(s));
+        s.Fans=new();
+        Assert.DoesNotContain("\"Fans\"",LightingSettingsCodec.Write(s));
+    }
+    [Fact]
+    public void A_newer_file_with_a_misshapen_fans_member_is_still_read()
+    {
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Fans":[1,2]}""");
+        Assert.True(r.Newer);Assert.Null(r.Error);Assert.False(r.Quarantine);
+        Assert.Equal(40,r.Settings.Brightness);Assert.Equal("openrgb",r.Settings.Fans.Mode);
+    }
+    [Fact]
+    public void A_newer_file_whose_fans_this_build_refuses_keeps_its_device_table()
+    {
+        var r=LightingSettingsCodec.Read("""{"Version":7,"Brightness":40,"Devices":{"k":{"Brightness":70}},"Fans":{"Mode":"leaveAlone"}}""");
+        Assert.True(r.Newer);Assert.Null(r.Error);
+        Assert.Equal(70,r.Settings.Devices["k"].Brightness);Assert.Equal("openrgb",r.Settings.Fans.Mode);
+    }
+    [Fact]
+    public void A_current_file_with_an_unknown_fans_mode_is_quarantined()
+    {
+        var r=LightingSettingsCodec.Read("""{"Version":6,"Fans":{"Mode":"leaveAlone"}}""");
+        Assert.True(r.Quarantine);Assert.NotNull(r.Error);
+    }
+    [Theory]
+    [InlineData("""{"Version":6,"Fans":{"Settings":null}}""")]
+    [InlineData("""{"Version":6,"Fans":{"OwnColors":null}}""")]
+    public void A_current_file_with_null_fans_members_is_quarantined(string json)
+    {
+        var r=LightingSettingsCodec.Read(json);
+        Assert.True(r.Quarantine);Assert.NotNull(r.Error);Assert.False(r.Newer);
+    }
+    [Theory]
+    [InlineData("""{"Version":7,"Fans":{"Settings":null}}""")]
+    [InlineData("""{"Version":7,"Fans":{"OwnColors":null}}""")]
+    public void A_newer_file_with_null_fans_members_is_read_with_the_fans_reset(string json)
+    {
+        var r=LightingSettingsCodec.Read(json);
+        Assert.True(r.Newer);Assert.Null(r.Error);Assert.False(r.Quarantine);
+        Assert.Equal("openrgb",r.Settings.Fans.Mode);Assert.Empty(r.Settings.Fans.Settings);Assert.Equal(3,r.Settings.Fans.OwnColors.Count);
     }
 }

@@ -118,15 +118,28 @@ public static class HubTexts
     // LightingPage.RunningText, with the hub: a hub DeadWare drives, or one on its own, is not counted among the OpenRGB devices.
     public static string Running(HostState state)
     {
-        int count=(state.Devices??[]).Where(d=>d is{Key:not null}&&d.Hub is not(HubRoutes.Driven or HubRoutes.Own)&&(d.Mouse is null||d.Mouse.Connection==MouseConnections.Cable))
+        int count=(state.Devices??[]).Where(d=>d is{Key:not null}&&d.Hub is not(HubRoutes.Driven or HubRoutes.Own)&&d.Fans is not(FanRoutes.Driven or FanRoutes.Own)&&(d.Mouse is null||d.Mouse.Connection==MouseConnections.Cable))
             .Select(d=>d.Key).Distinct(StringComparer.Ordinal).Count();
         string devices=count==1?"1 device through OpenRGB":$"{count} devices through OpenRGB";
-        devices+=state.Hub?.State switch
+        var hub=state.Hub?.State;var fans=state.Fans?.State;
+        bool hubDriving=hub==HubStates.Driving,hubOwn=hub is HubStates.LetGo or HubStates.GaveBack;
+        if(hubDriving&&fans==FanStates.Driving) devices+=" · the Corsair hub and the front fans are driven by DeadWare";
+        else if(hubOwn&&fans==FanStates.LetGo) devices+=" · the Corsair hub and the front fans are on their own";
+        else
         {
-            HubStates.Driving=>" · the Corsair hub is driven by DeadWare",
-            HubStates.LetGo or HubStates.GaveBack=>" · the Corsair hub is on its own",
-            _=>"",
-        };
+            devices+=hub switch
+            {
+                HubStates.Driving=>" · the Corsair hub is driven by DeadWare",
+                HubStates.LetGo or HubStates.GaveBack=>" · the Corsair hub is on its own",
+                _=>"",
+            };
+            devices+=fans switch
+            {
+                FanStates.Driving=>" · the front fans are driven by DeadWare",
+                FanStates.LetGo=>" · the front fans are on their own",
+                _=>"",
+            };
+        }
         if(!EverydayTexts.Lit(state)) return $"{devices} · lights off";
         var kind=LightingEffects.KindOf(state.Settings.Effect?.Kind);
         return kind==EffectKind.Static?$"{devices} · Static is on":$"{devices} · {kind} is running";

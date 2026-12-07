@@ -16,13 +16,21 @@ namespace DeadWare.Devices;
 // must never drive it at once) and on otherwise; HubDetectorOn puts it back on when DeadWare stops OpenRGB for good.
 internal static class OpenRgbConfig
 {
-    public const string FileName="OpenRGB.json",AeroxDetector="SteelSeries Aerox 9 Wireless",HubDetectorName="Corsair iCUE Link System Hub";
+    public const string FileName="OpenRGB.json",AeroxDetector="SteelSeries Aerox 9 Wireless",HubDetectorName="Corsair iCUE Link System Hub",NodeDetectorName="Corsair Lighting Node Pro";
     // 2, the largest limit 1.0rc3 keeps from an empty folder (LogManager.cpp:487-491): it counts the files to remove as size - limit + 1 in
     // unsigned arithmetic and caps that at size, so while fewer than limit - 1 logs are there it removes them all. 10 would keep only the
     // log of the run in progress; 2 keeps that one and the one before it, which a crash leaves, until the next start.
     public const int LogLimit=2;
 
-    public static void Prepare(string configDir,HostLog log,bool hubDetector=true)
+    // Program's prepare callback before every launch (final review D7): one Launching() read records both detectors, and the file gets exactly what
+    // it recorded, so LaunchedOn and NodeLaunchedOn always say how the OpenRGB that runs was started.
+    public static void PrepareLaunch(string configDir,HostLog log,HubDetector detector)
+    {
+        var hubOn=detector.Launching();
+        Prepare(configDir,log,hubOn,detector.NodeLaunchedOn);
+    }
+
+    public static void Prepare(string configDir,HostLog log,bool hubDetector=true,bool nodeDetector=true)
     {
         Directory.CreateDirectory(configDir);
         var target=Path.Combine(configDir,FileName);
@@ -37,13 +45,16 @@ internal static class OpenRgbConfig
         var detectors=Detectors(root);
         detectors[AeroxDetector]=false;
         detectors[HubDetectorName]=hubDetector;
+        detectors[NodeDetectorName]=nodeDetector;
         if(root["LogManager"] is not JsonObject logs) root["LogManager"]=logs=new JsonObject();
         logs["file_count_limit"]=LogLimit;
         Write(target,root);
         log.Write("openrgb hub detector: "+(hubDetector?"on":"off"));
+        log.Write("openrgb node pro detector: "+(nodeDetector?"on":"off"));
     }
 
-    // Only ever changes an existing OpenRGB.json whose hub key is not already true: it makes no folder and no file, and never throws.
+    // Only ever changes an existing OpenRGB.json whose hub key, or whose Node Pro key, is present and not already true: it makes no folder and
+    // no file, and never throws. A missing Node Pro key stays missing (OpenRGB enables a detector without a key).
     public static void HubDetectorOn(string configDir,HostLog log)
     {
         try
@@ -55,10 +66,14 @@ internal static class OpenRgbConfig
             try{root=JsonNode.Parse(File.ReadAllText(target)) as JsonObject??throw new JsonException("not a JSON object");}
             catch(Exception e) when(e is JsonException or FileNotFoundException or DirectoryNotFoundException){return;}
             var detectors=Detectors(root);
-            if(detectors[HubDetectorName] is JsonValue current&&current.TryGetValue<bool>(out var already)&&already) return;
-            detectors[HubDetectorName]=true;
+            var hub=!(detectors[HubDetectorName] is JsonValue current&&current.TryGetValue<bool>(out var already)&&already);
+            var node=detectors[NodeDetectorName] is not null&&!(detectors[NodeDetectorName] is JsonValue nodeValue&&nodeValue.TryGetValue<bool>(out var nodeAlready)&&nodeAlready);
+            if(!hub&&!node) return;
+            if(hub) detectors[HubDetectorName]=true;
+            if(node) detectors[NodeDetectorName]=true;
             Write(target,root);
-            log.Write("openrgb hub detector: on (at stop)");
+            if(hub) log.Write("openrgb hub detector: on (at stop)");
+            if(node) log.Write("openrgb node pro detector: on (at stop)");
         }
         catch(Exception e){try{log.Write("openrgb hub detector couldn't be set on: "+e.Message);}catch{}}
     }

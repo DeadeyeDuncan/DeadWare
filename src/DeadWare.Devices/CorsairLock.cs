@@ -20,6 +20,7 @@ internal sealed class CorsairLock:IHubLock,IDisposable
     Mutex? mutex;
     string? problem;
     bool tried,disposed;
+    bool abandoned;                                                       // the Enter of the hold under way caught an abandoned mutex
 
     public CorsairLock(HostLog log,string name=Name){this.log=log;this.name=name;}
 
@@ -32,7 +33,9 @@ internal sealed class CorsairLock:IHubLock,IDisposable
         var m=Made();
         if(m is null) return false;
         try{return m.WaitOne(limitMs);}
-        catch(AbandonedMutexException){log.Write("Corsair lock was left held by a program that ended");return true;}
+        // Outside review G1: the line is written at the Exit, never while the lock is held, so a slow log write cannot keep the hub's worker (or
+        // another program) waiting on the lock. Enter and Exit are on one thread, so the flag needs no lock.
+        catch(AbandonedMutexException){abandoned=true;return true;}
         catch(ObjectDisposedException){lock(gate)problem??=ClosedText;return false;}
     }
 
@@ -44,6 +47,7 @@ internal sealed class CorsairLock:IHubLock,IDisposable
         if(m is null) return;
         try{m.ReleaseMutex();}
         catch(ObjectDisposedException){}
+        if(abandoned){abandoned=false;log.Write("Corsair lock was left held by a program that ended");}
     }
 
     // Closes this handle; the disposed mutex is kept only so a later Enter or Exit sees it disposed. Disposing while the worker holds the lock

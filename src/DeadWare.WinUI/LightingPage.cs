@@ -159,10 +159,17 @@ internal sealed class LightingPage : Page, IHeaderTool
     private readonly LightingEffectBar effectBar;
     private readonly Throttle brightnessSends, allSends;
     private readonly Dictionary<string, Throttle> zoneSends = new(StringComparer.Ordinal);
+    // Lighting 6: one throttle for each front fan's colour pick, which the zone flyout serves while fanTarget names the fan (0 bottom, 1 middle, 2 top).
+    private readonly Dictionary<int, Throttle> fanSends = [];
+    private int? fanTarget;
     private ColorPicker? allPicker, zonePicker;
     // The client the page follows, and what it last showed of it.
     private DeviceHostClient? client;
     private HostState? shownState;
+    // Lighting 6: how the front fans' box was lit (FanRoutes) the last time a running host listed it, kept while the host restarts, whether
+    // DeadWare drives the fans, the effect's name, and the packed colours of their 48 lights from the latest frame that had them (while driven).
+    private string? fanRoute, fanEffectName, fanLights;
+    private bool fansDriven;
     // Lighting 5: whether the hub readings were fresh when the page last rendered, so the once-a-second change renders again as they go stale.
     private bool hubFresh;
     // The effect the effect bar last showed from a state, which it keeps showing, disabled, while the host reconnects.
@@ -252,7 +259,7 @@ internal sealed class LightingPage : Page, IHeaderTool
         zoneContent.Children.Add(zoneHeading);
         zoneContent.Children.Add(useShared);
         zoneFlyout.Content = zoneContent;
-        zoneFlyout.Closed += (_, _) => { foreach (var pending in zoneSends.Values) pending.Flush(); };
+        zoneFlyout.Closed += (_, _) => { foreach (var pending in zoneSends.Values.Concat(fanSends.Values)) pending.Flush(); };
         useShared.Click += (_, _) => UseShared();
 
         // Polite live regions, so a screen reader reads a new status without moving focus.
@@ -382,7 +389,7 @@ internal sealed class LightingPage : Page, IHeaderTool
         dragging = false;
         brightnessSends.Flush();
         allSends.Flush();
-        foreach (var pending in zoneSends.Values) pending.Flush();
+        foreach (var pending in zoneSends.Values.Concat(fanSends.Values)) pending.Flush();
         effectBar.Leave();
         // So do the cards' tuning sliders, which may never get their release either.
         foreach (var card in cards.Values) card.Leave();
@@ -439,7 +446,14 @@ internal sealed class LightingPage : Page, IHeaderTool
     /// </summary>
     private void OnPreview(DeviceHostClient source, PreviewColors colors)
     {
-        Interlocked.Exchange(ref pendingFrame, new PreviewFrame(source, colors));
+        // Final review D4: a frame that waits from the same client is merged, not replaced (PreviewColors.Merge), so a fans-only frame cannot drop
+        // the one due full frame's desk colours before the UI thread shows it.
+        while (true)
+        {
+            var waiting = Volatile.Read(ref pendingFrame);
+            var next = new PreviewFrame(source, waiting is { } w && ReferenceEquals(w.Source, source) ? PreviewColors.Merge(w.Colors, colors) : colors);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref pendingFrame, next, waiting), waiting)) break;
+        }
         if (Interlocked.Exchange(ref frameQueued, 1) == 1) return;
         if (!queue.TryEnqueue(ShowFrame)) Volatile.Write(ref frameQueued, 0);
     }
@@ -455,8 +469,17 @@ internal sealed class LightingPage : Page, IHeaderTool
         // Cleared before taking the frame, so a frame raised while this runs queues the next show.
         Volatile.Write(ref frameQueued, 0);
         if (Interlocked.Exchange(ref pendingFrame, null) is not { } frame || !showing || client is null || !ReferenceEquals(frame.Source, client)) return;
+        // Lighting 6: the front fans' lights are kept whenever the fans are driven, whatever the host's status: they go on through OpenRGB's
+        // restarts, and the last picture stays until the next one comes.
+        if (fansDriven && frame.Colors.Lights is { } lights && lights.TryGetValue(FanIdentity.Key, out string? fans) && fans != fanLights)
+        {
+            fanLights = fans;
+            picture.ShowFans(fansDriven, fanLights, FanCaption());
+        }
         // Nor while the host isn't running, so a frame can't paint over the colours a non-running state cleared.
         if (client.State is not { Status: HostStatus.Running, Settings: not null } state || !ShowsFrames(Effective(state), state.Devices)) return;
+        // A frame with no colours (the fans' lights alone) says nothing about the desk, whose colours stay as they were.
+        if (frame.Colors.Zones.Count == 0) return;
         ShowDeskColors(frame.Colors);
     }
 
@@ -505,8 +528,10 @@ internal sealed class LightingPage : Page, IHeaderTool
     {
         brightnessSends.Cancel();
         allSends.Cancel();
-        foreach (var pending in zoneSends.Values) pending.Cancel();
+        foreach (var pending in zoneSends.Values.Concat(fanSends.Values)) pending.Cancel();
         zoneSends.Clear();
+        fanSends.Clear();
+        fanTarget = null;
         generation++;
         lightsSending = brightnessSending = 0;
         client = next;
@@ -539,6 +564,10 @@ internal sealed class LightingPage : Page, IHeaderTool
         deskLightsOn = true;
         deskKeyHook = false;
         deskEffect = null;
+        // The new client's host may not drive the fans: their route, colours and caption go with the old one.
+        fanRoute = fanEffectName = fanLights = null;
+        fansDriven = false;
+        picture.ShowFans(false, null, null);
         desk.Selected = null;
         ShowDeskColors(null);
         // The empty layout names no picture: plain mode until the new client's host publishes one, with the picture's view state reset.
@@ -591,7 +620,7 @@ internal sealed class LightingPage : Page, IHeaderTool
             // Nor can a colour still waiting for its interval go to a host that isn't running. The open pickers show the host's
             // colours once it runs again.
             allSends.Cancel();
-            foreach (var pending in zoneSends.Values) pending.Cancel();
+            foreach (var pending in zoneSends.Values.Concat(fanSends.Values)) pending.Cancel();
             // A frame shown before the host stopped running is no longer the lights' colours. On every state that isn't Running, not only
             // a null one: a refresh reads only the latest state, so a null state followed quickly by a Starting one may never be rendered.
             ShowDeskColors(null);
@@ -661,8 +690,9 @@ internal sealed class LightingPage : Page, IHeaderTool
         if (sendError is not null) alerts.Add(sendError);
         // The reason line is its own: it never counts as an alert, so the running text below still shows.
         string? why = shownState is { Settings.Everyday: { } rules } reasoned ? EverydayTexts.ReasonLine(reasoned.LightsOffReason, rules.IdleMinutes) : null;
-        // Lighting 5: the hub's line shows only when the everyday reason has none, so one reason line shows at a time.
-        why ??= HubTexts.ReasonLine(shownState?.Hub, session.PictureApplies);
+        // Lighting 5 and 6: the hub's and the fans' line (one line, of both when they were let go for one reason) shows only when the everyday
+        // reason has none, so one reason line shows at a time.
+        why ??= FanTexts.ReasonLine(shownState?.Hub, shownState?.Fans, shownState?.Settings is null || EverydayTexts.Lit(shownState), session.PictureApplies);
         ShowLines(reason, why is null ? [] : [why]);
         // A running host with no problem to report: how many devices and what the lights are doing, above the administrator note.
         if (alerts.Count == 0 && shownState is { Status: HostStatus.Running, Settings: not null } runningState) notes.Insert(0, HubTexts.Running(runningState));
@@ -709,8 +739,25 @@ internal sealed class LightingPage : Page, IHeaderTool
         foreach (var device in list) if (!cards.ContainsKey(device.Key)) cards[device.Key] = new DeviceCard(this);
         var names = Names(list);
         for (int i = 0; i < list.Length; i++) cards[list[i].Key].Update(list[i], names[i], live);
+        ShowFans(state, list);
         ShowDesk(live ? (state, list) : null);
     }
+
+    /// <summary>
+    /// Lighting 6: the front fans in the picture. The route is read from a running host's list only (a restarting host lists none, and the fans
+    /// go on being drawn as they were); the caption is <see cref="FanTexts.Caption"/>'s; while the fans aren't driven their colours are dropped.
+    /// </summary>
+    private void ShowFans(HostState state, DeviceView[] list)
+    {
+        if (live) fanRoute = list.FirstOrDefault(device => device.Fans is not null)?.Fans;
+        if (state.Settings is { } settings) fanEffectName = FanEffectCatalogue.Find(settings.Fans?.Effect)?.Name;
+        fansDriven = fanRoute == FanRoutes.Driven && state.Fans?.State != FanStates.Switching;
+        if (!fansDriven) fanLights = null;
+        picture.ShowFans(fansDriven, fanLights, FanCaption());
+    }
+
+    /// <summary>The caption under "front fans ×3": <see cref="FanTexts.Caption"/> of how the box is lit; null while no fans' box has been listed.</summary>
+    private string? FanCaption() => fanRoute is null ? null : FanTexts.Caption(fanRoute, shownState?.Fans?.State == FanStates.Switching, fanEffectName);
 
     /// <summary>
     /// Brings the desk, the list and Not placed up to date with a running host's state and devices. With none (the host connecting,
@@ -905,8 +952,8 @@ internal sealed class LightingPage : Page, IHeaderTool
         }
         var colors = new Dictionary<string, string>(StringComparer.Ordinal);
         // Lighting 4 (ruling P7): a mouse that isn't connected gives no colours, so it is drawn unlit, still found and selectable. Lighting 5:
-        // so does a hub on its own (a part drawn as own effect, selectable all the same).
-        foreach (var device in deskDevices.Where(device => !MouseTexts.Unlit(device) && device.Hub != HubRoutes.Own))
+        // so does a hub on its own (a part drawn as own effect, selectable all the same). Lighting 6 (final review D3): and the fans on their own.
+        foreach (var device in deskDevices.Where(device => !MouseTexts.Unlit(device) && device.Hub != HubRoutes.Own && device.Fans != FanRoutes.Own))
             foreach (var zone in device.Zones ?? [])
                 if (zone?.Key is { } key && zone.Color is { } color) colors[key] = color;
         picture.SetStateColors(colors);
@@ -1404,6 +1451,22 @@ internal sealed class LightingPage : Page, IHeaderTool
             if (resync && setAllFlyout.IsOpen && shownState?.Settings is { } settings) SetPicker(allPicker, settings.DefaultColor, ref allShown);
         }
         UpdateUndo();
+        // A front fan's colour flyout stays open while states arrive, and closes when the fans' colours are no longer ones to pick.
+        if (fanTarget is { } fan && zonePicker is not null && zoneFlyout.IsOpen)
+        {
+            var settings = shownState?.Settings;
+            bool pickable = live && settings?.Fans is not null && FanTexts.ColoursAreLive(settings.Fans.Effect, LightingEffects.KindOf(settings.Effect?.Kind))
+                && shownState!.Devices?.Any(device => device.Fans == FanRoutes.Driven) == true && shownState.Fans?.State != FanStates.Switching;
+            if (!pickable || settings is null)
+            {
+                zoneFlyout.Hide();
+                return;
+            }
+            string? own = settings.Fans.OwnColors is { } colours && fan < colours.Count ? colours[fan] : null;
+            useShared.IsEnabled = own is not null;
+            if (resync) SetPicker(zonePicker, own ?? FanShared(shownState!, settings), ref zoneShown);
+            return;
+        }
         if (zonePicker is null || !zoneFlyout.IsOpen || zoneKey is not { } key) return;
         if (cards.Values.Select(card => card.Find(key)).FirstOrDefault(row => row is not null) is not { Zone: { } zone } row)
         {
@@ -1528,11 +1591,50 @@ internal sealed class LightingPage : Page, IHeaderTool
             zoneContent.Children.Insert(1, zonePicker);
         }
         zoneKey = zone.Key;
+        fanTarget = null;
         LabelZoneFlyout(row, zone);
         zonePicker.IsEnabled = true;
         useShared.IsEnabled = zone.OwnColor;
         SetPicker(zonePicker, zone.Color, ref zoneShown);
         zoneFlyout.ShowAt(row.Swatch);
+    }
+
+    /// <summary>
+    /// Lighting 6: how the front fans' card is shown, from the state; null for a device that isn't the fans' box, or before the host's settings
+    /// are known.
+    /// </summary>
+    private FanCard? FanCardOf(DeviceView device) =>
+        device.Fans is { } route && shownState is { Settings: { } settings } state
+            ? new FanCard(route, state.Fans?.State == FanStates.Switching, settings.Fans ?? new FanSettings(), FanShared(state, settings), LightingEffects.KindOf(settings.Effect?.Kind))
+            : null;
+
+    /// <summary>The fans' shared colour as the scene uses it: <see cref="FanSharedColour"/>.</summary>
+    private static string FanShared(HostState state, LightingSettings settings) =>
+        FanSharedColour.Of(state.Devices?.FirstOrDefault(device => device?.Fans is not null), settings.DefaultColor);
+
+    /// <summary>
+    /// Opens the zone flyout, the page's colour picker, under a colour row of the front fans' Colours section, for that fan (0 bottom, 1 middle,
+    /// 2 top). A pick goes as <see cref="SetFanColorRequest"/> through the fan's own throttle, and Use the shared colour puts the fan back on
+    /// the shared one (<c>SetFanColorRequest(fan, null)</c>), as it does for a zone.
+    /// </summary>
+    private void OpenFanColour(int fan, string name, FrameworkElement anchor)
+    {
+        if (!live || shownState?.Settings is not { } settings) return;
+        if (zonePicker is null)
+        {
+            zonePicker = NewPicker();
+            zonePicker.ColorChanged += OnZonePicked;
+            zoneContent.Children.Insert(1, zonePicker);
+        }
+        zoneKey = null;
+        fanTarget = fan;
+        string? own = settings.Fans?.OwnColors is { } colours && fan < colours.Count ? colours[fan] : null;
+        zoneHeading.Text = $"{FanTexts.CardTitle} · {name}";
+        AutomationProperties.SetName(zonePicker, name);
+        zonePicker.IsEnabled = true;
+        useShared.IsEnabled = own is not null;
+        SetPicker(zonePicker, own ?? FanShared(shownState, settings), ref zoneShown);
+        zoneFlyout.ShowAt(anchor);
     }
 
     /// <summary>Names the zone flyout's heading and picker after its zone and device.</summary>
@@ -1544,17 +1646,38 @@ internal sealed class LightingPage : Page, IHeaderTool
 
     private void OnZonePicked(ColorPicker sender, ColorChangedEventArgs args)
     {
+        if (fanTarget is { } fan)
+        {
+            if (Picked(sender, args, ref zoneShown, out string picked)) FanSends(fan).Post(new SetFanColorRequest(fan, picked));
+            return;
+        }
         if (zoneKey is not { } key || !Picked(sender, args, ref zoneShown, out string color)) return;
         ZoneSends(key).Post(new SetZoneColorRequest(key, color));
     }
 
     private void UseShared()
     {
+        if (fanTarget is { } fan)
+        {
+            if (!live) return;
+            // A pick still waiting for its interval would land after this and give the fan its own colour again.
+            if (fanSends.TryGetValue(fan, out var waiting)) waiting.Cancel();
+            Send(new SetFanColorRequest(fan, null));
+            zoneFlyout.Hide();
+            return;
+        }
         if (!live || zoneKey is not { } key) return;
         // A pick still waiting for its interval would land after this and give the zone its own colour again.
         if (zoneSends.TryGetValue(key, out var pending)) pending.Cancel();
         Send(new SetZoneColorRequest(key, null));
         zoneFlyout.Hide();
+    }
+
+    /// <summary>Each front fan has its own throttle, so one fan's waiting pick never replaces another's.</summary>
+    private Throttle FanSends(int fan)
+    {
+        if (!fanSends.TryGetValue(fan, out var throttle)) fanSends[fan] = throttle = new Throttle(queue, request => Send(request));
+        return throttle;
     }
 
     /// <summary>Each zone has its own throttle, so one zone's waiting pick never replaces another's.</summary>
@@ -1652,13 +1775,15 @@ internal sealed class LightingPage : Page, IHeaderTool
         private MouseView? mouse;
         // Lighting 5: how the device is lit when it is the Corsair hub (HubRoutes), else null.
         private string? hub;
+        // Lighting 6: the front fans' card (how they are lit, and whether the host is switching them); null for any other device.
+        private FanCard? fan;
 
         public DeviceCard(LightingPage page)
         {
             this.page = page;
             Show(subtitle, false);
             var top = new StackPanel { Spacing = 2, Children = { title, subtitle } };
-            sections = new DeviceSections(page.queue, page.Send, page.OpenKeyboard);
+            sections = new DeviceSections(page.queue, page.Send, page.OpenKeyboard, page.OpenFanColour);
             var content = new StackPanel { Spacing = 8, Padding = new Thickness(8), Children = { top, sections.Note, staysLit, cannotDrive, sections.Looks, noZones, zones } };
             foreach (var section in sections.Sections) content.Children.Add(section);
             Root = Pages.Card(content);
@@ -1693,9 +1818,10 @@ internal sealed class LightingPage : Page, IHeaderTool
         /// </summary>
         private void ShowTitle()
         {
-            string heading = mouse is not null ? MouseTexts.Heading : mark?.Title ?? Name;
+            string heading = mouse is not null ? MouseTexts.Heading : fan is not null ? FanTexts.CardTitle : mark?.Title ?? Name;
             // Lighting 5: the hub's card says how it is lit first, then the picture's own sub-line in picture mode.
             string? sub = mouse is { } shown ? MouseTexts.SubLine(shown)
+                : fan is not null ? FanTexts.CardSub(fan.Route, fan.Switching)
                 : hub is { } route ? HubTexts.CardSubLine(route, mark?.Sub)
                 : mark?.Sub;
             if (title.Text != heading) title.Text = heading;
@@ -1711,19 +1837,21 @@ internal sealed class LightingPage : Page, IHeaderTool
             Name = name;
             mouse = device.Mouse;
             hub = device.Hub;
+            fan = page.FanCardOf(device);
             ShowTitle();
             bool hardware = device.Kind == PaintKind.Hardware, unsupported = device.Kind == PaintKind.Unsupported;
             // The device's own effect and whether it stays lit with lights off don't change with Lights on (Ruling AB), so the card
             // names the effect while the lights are off too, and warns before they go off that the device will stay lit. The note
             // naming the effect goes first, and the tuning sections show disabled (DeviceSections).
             sections.Update(device, page.shownState?.Settings?.Brightness ?? 100, mark?.Parts, live, page.shownPicture is not null,
-                page.session.HubReadings, page.session.PictureApplies);
+                page.session.HubReadings, page.session.PictureApplies, fan);
             Show(staysLit, hardware && device.StaysLitWhenOff);
             Show(cannotDrive, unsupported);
             // Only a device DeadWare paints lists its zones. One running its own effect keeps its zones' colours, but they don't show on it,
             // so it shows none (polish item 1: a Node Pro's swatches in the shared colour read as its fans' colour); Set all colours still
             // sets the shared colour. One DeadWare can't drive takes no colours. Neither keeps rows, so a zone flyout open on one closes.
-            bool paints = device.Kind == PaintKind.Direct;
+            // The fans' box lists no zone row while driven: its Colours section is the card's (the mockup's), and its one zone is their shared colour.
+            bool paints = device.Kind == PaintKind.Direct && fan is null;
             var list = paints ? (device.Zones ?? []).Where(zone => zone is { Key: not null }).DistinctBy(zone => zone.Key, StringComparer.Ordinal).ToArray() : [];
             Show(zones, paints);
             Show(noZones, paints && list.Length == 0);

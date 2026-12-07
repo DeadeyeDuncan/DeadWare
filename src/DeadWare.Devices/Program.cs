@@ -11,7 +11,7 @@ internal static class Program
     static ProcessJob? job;
 
     // Exit codes: 0 after Stop, 1 unexpected failure, 2 bad arguments, 3 another host already runs in this session, 4 the pipe could not be created,
-    // 5 the hub's USB call was stuck.
+    // 5 a USB call of the hub or the front fans was stuck.
     private static async Task<int> Main(string[] args)
     {
         string? openRgb=null;var startup=false;
@@ -60,7 +60,7 @@ internal static class Program
             using var heldLock=portLock;
             // Lighting 5: one read of the detector's On per launch, recorded as LaunchedOn. Nothing sets On to false before the host does.
             var detector=new HubDetector();
-            var engine=new OpenRgbEngine(options.OpenRgbPath,configDir,new SystemProcessRunner(job,log),OpenRgbEngine.ProbePort,TimeProvider.System,log,ProtectedFolders.OpenRgbFolderCheck(Environment.IsPrivilegedProcess),dir=>OpenRgbConfig.Prepare(dir,log,detector.Launching()),portGuard);
+            var engine=new OpenRgbEngine(options.OpenRgbPath,configDir,new SystemProcessRunner(job,log),OpenRgbEngine.ProbePort,TimeProvider.System,log,ProtectedFolders.OpenRgbFolderCheck(Environment.IsPrivilegedProcess),dir=>OpenRgbConfig.PrepareLaunch(dir,log,detector),portGuard);
             // Lighting 3b: the key-press hook. The host starts it only while a keyboard's fade or ripple layer needs key presses and stops it
             // when it stops; it is disposed after the host.
             using IKeyPressSource keys=new KeyPressHook();
@@ -77,7 +77,12 @@ internal static class Program
             using var hubLock=new CorsairLock(log);
             var hubCore=new HubCore(new HidHubTransport(),hubLock,TimeProvider.System,log);
             using var hub=new HubWorker(hubCore,log,()=>Environment.Exit(HubWorker.ExitCode));
-            await using var host=new DeviceHost(options,new LightingStore(lightingPath,guardLinks:Environment.IsPrivilegedProcess),engine,()=>new OpenRgbSession(),new ProcessConflictScanner(log),TimeProvider.System,log,failure,keys:keys,signals:signals,input:input,mouse:mouse,hub:hubCore,detector:detector);
+            // Lighting 6: the front fans' worker, on its own thread ("Node") with the hub's watchdog and the same exit code, over the same lock object
+            // (one lock, no second way of making the mutex). Declared before the host, so it is disposed after it and the host's stop still finds
+            // the thread to hand the box back. Until the host allows holding, the thread idles and never opens the box.
+            var nodeCore=new NodeCore(new HidNodeTransport(),hubLock,TimeProvider.System,log);
+            using var node=new NodeWorker(nodeCore,log,()=>Environment.Exit(HubWorker.ExitCode));
+            await using var host=new DeviceHost(options,new LightingStore(lightingPath,guardLinks:Environment.IsPrivilegedProcess),engine,()=>new OpenRgbSession(),new ProcessConflictScanner(log),TimeProvider.System,log,failure,keys:keys,signals:signals,input:input,mouse:mouse,hub:hubCore,detector:detector,node:nodeCore);
             await using var server=new HostPipeServer(DeviceHostProtocol.PipeName(sid),host.HandleAsync,log,clientGone:host.ClientGone);
             host.Initialize(); // settings are loaded before the pipe accepts a single request
             try{server.Open();}

@@ -26,6 +26,8 @@ internal sealed class HubHost
     public IHub Hub{get;}
     // Task 10 sets Taking and Switching; false until then.
     public bool Taking,Switching;
+    // Lighting 6, Task 13 (design 6.8): the fans' change is running; the host sets it. One change at a time across the hub and the fans.
+    public Func<bool> OtherSwitching{get;set;}=()=>false;
     // Task 10: when set, holding is forbidden with this reason whatever the conditions say.
     public string? Force,ForceDetail;
     public HubReadings? Before;public DateTimeOffset? TakenAt;public string? Problem,ProblemDetail;
