@@ -66,7 +66,7 @@ internal sealed class NodeWorker:IDisposable
     {
         if(Interlocked.Exchange(ref disposed,1)!=0) return;
         stopping.Set();signal.Set();
-        if(!thread.Join(JoinLimit)) log.Write("fans: the worker's thread did not end within 2 s");
+        if(!thread.Join(JoinLimit)){log.Write("fans: the worker's thread did not end within 2 s");core.Abort();}   // the port at least; the thread closes the rest when it ends
         lock(watching) watchOff=true;
         timer.Dispose();
         lock(periodLock){periodOff=true;if(periodHeld){periodHeld=false;try{period.End();}catch(Exception){}}}
@@ -87,6 +87,8 @@ internal sealed class NodeWorker:IDisposable
             signal.Wait(wait);
             signal.Reset();
         }
+        // Outside review (Gemini) #5: a stop that came before the next step leaves no port open and no let-go waiting.
+        try{core.Close();}catch(Exception e){log.Write($"fans: closing the worker failed ({e.GetType().Name})");}
     }
 
     // The timer period follows the snapshot: begun when it reaches driving, ended when it leaves; after Dispose nothing is begun again. It counts

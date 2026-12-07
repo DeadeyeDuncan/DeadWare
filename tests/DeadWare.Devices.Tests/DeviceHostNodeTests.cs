@@ -256,6 +256,28 @@ public sealed partial class DeviceHostTests
         Assert.Equal(HostStatus.Blocked,h.State.Status);
     }
 
+    // Outside review (Gemini) #2a (design 5.8, ruling 6, safe reading): a switch-off whose forbid has not gone out yet when another program is
+    // seen sends that program's reason, not "off", so the worker stores nothing while that program runs.
+    [Fact]
+    public async Task A_switch_off_that_meets_another_program_sends_its_reason_not_off()
+    {
+        SaveFans();Unlisted();
+        var (h,node,_)=await DrivenFans();
+        var scan=NewHold();
+        Volatile.Write(ref scanHold,scan);
+        await AdvanceUntil(()=>scan.Parked);
+        Volatile.Write(ref scanHold,null);
+        int before=node.Allows.Count;
+        Assert.True((await Send(h,new SetFanModeRequest("openrgb"))).Ok);
+        builtScanner!.Names=["CorsairCpuIdService"];
+        scan.Release();
+        await AdvanceUntil(()=>node.Allows.Count>before);
+        Assert.Equal(("corsairProgram","CorsairCpuIdService"),node.Allows[before]);
+        await AdvanceUntil(()=>h.State.Fans?.State=="off");
+        Assert.Equal("corsairProgram",node.Snapshot.Reason);                 // the fake let go for the program (nothing sent); a later "off" finds nothing held
+        Assert.Equal("none",node.Snapshot.Sent);
+    }
+
     // Design 6.2 item 4: a Corsair-named program forbids the fans alone; the hub is kept and lighting runs.
     [Fact]
     public async Task A_corsair_program_forbids_the_fans_and_lighting_runs()
@@ -532,9 +554,10 @@ public sealed partial class DeviceHostTests
         Assert.Empty(LogLines("OpenRGB still has the hub"));
         Assert.Equal(("openRgbHasIt","restartSpent"),LastAllow(node));
         Assert.DoesNotContain(node.Allows,a=>a.Reason is null);
-        // As the brief has it, the fans' restart is spent through the hub's Restarted and Restarting, so a held hub is forbidden while it runs
-        // (task 12 review, Important 1, hub half: left for the owner to rule on).
-        Assert.Contains(hub.Allows,a=>a==("openRgbHasIt",null));
+        // Outside review (Gemini) #3, final review D2 reopened by the controller's ruling: the fans' restart spends the one restart for the hub too
+        // (Restarted), but its Restarting is the fans' own, so a held hub is never forbidden while it runs (the relaunch writes the hub's detector
+        // as the hub's mode says, design 6.7).
+        Assert.DoesNotContain(hub.Allows,a=>a.Reason=="openRgbHasIt"&&a.Detail is null);
         Assert.Equal([false,false],NodeLaunches().Select(l=>l.Node).ToArray());
         // The hub is listed too now: the restart is spent for it as well.
         session.Reorder(l=>l.Select(c=>c.Name==FakeOpenRgbSession.OtherHub?c with{Name=FakeOpenRgbSession.OwnerHub}:c).ToList());

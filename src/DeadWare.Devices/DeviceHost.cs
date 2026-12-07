@@ -718,7 +718,7 @@ internal sealed class DeviceHost : IAsyncDisposable
     // Under gate: the scene is posted before the Allow (Force wins), the detector and the route follow the mode, the device list is read again when
     // the route or the snapshot's state changed, a box not held is looked for again on slow turns, and a state is due whenever the fans view differs
     // from the last raised. Outside it: the state, and the one restart of this helper run for an OpenRGB that still has the fans (design 6.7). That
-    // restart is shared with the hub's (spent through the hub's Restarted and Restarting when there is a hub, mirrored here) and neither runs nor is
+    // restart is shared with the hub's (spent through the hub's Restarted when there is a hub, mirrored here; Restarting stays each one's own) and neither runs nor is
     // spent while either device's change is running (design 6.8).
     // Task 13: the take-over's turn comes under gate after the post and before the Allow, so a step that forbids (Force, Taking) is sent in the same
     // turn; its Scan step's fresh scan is made first, off the lock, and so is one on every turn of the take while the stopped OpenRGB is still listed;
@@ -764,13 +764,16 @@ internal sealed class DeviceHost : IAsyncDisposable
             restart=held.Reason==FanReasons.OpenRgbHasIt&&!nodeHost.Restarted&&!(hubHost?.Switching??false)&&!nodeHost.Switching;
             if(restart)
             {
-                if(hubHost is not null) hubHost.Restarted=hubHost.Restarting=true;
+                // Outside review (Gemini) #3, final review D2 (controller's ruling): only Restarted is shared with the hub. The relaunch writes the
+                // hub's detector as the hub's mode says (design 6.7), so a held hub has no reason to be let go while the fans' restart runs.
+                if(hubHost is not null) hubHost.Restarted=true;
                 nodeHost.Restarted=nodeHost.Restarting=true;
                 log.Write("OpenRGB still has the fans: restarting it without");
             }
         }
         if(raise) Raise();
-        if(restart){if(await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) StartOpenRgb(ct);else NotRestarted();}
+        // A restart whose OpenRGB did not exit ends Restarting at once: that OpenRGB still counts through ProcessId and LaunchedOn (NodeFactsLocked).
+        if(restart){if(await StopOpenRgbForRestartAsync(ct).ConfigureAwait(false)) StartOpenRgb(ct);else{lock(gate)nodeHost.Restarting=false;NotRestarted();}}
         await ChoreAsync(chore,nodeTakeover.Stopped,ct).ConfigureAwait(false);
         bool ended;
         lock(gate)ended=nodeTakeover.Issued();
@@ -798,7 +801,9 @@ internal sealed class DeviceHost : IAsyncDisposable
     {
         MirrorRestartLocked();
         var held=NodeHold.Why(NodeFactsLocked());
-        (string? Reason,string? Detail) why=nodeHost!.Force is{} force?(force,nodeHost.ForceDetail):held;
+        // Outside review (Gemini) #2a (design 5.8, ruling 6, safe reading): Force wins, except over another program at the box: then that program's
+        // reason is sent, so a switch-off (Force off) or a back-out that meets it stores nothing while it runs.
+        (string? Reason,string? Detail) why=nodeHost!.Force is{} force&&!NodeCore.AnotherProgram(held.Reason)?(force,nodeHost.ForceDetail):held;
         if(why.Reason is null&&!nodeHost.Allowing&&!scanned) return held;
         nodeWhy=why;
         // Final review D1 (design 5.8, 6.5): while stopping, the stop's own let-go is the only thing that tells the worker to let go. A turn under

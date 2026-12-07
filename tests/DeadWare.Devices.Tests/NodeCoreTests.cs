@@ -1812,4 +1812,37 @@ public sealed class NodeCoreTests:IDisposable
         Settled();
     }
     void RunUntilCommands(int n){for(int k=0;k<20&&fake.Writes.Count<n;k++) time.Advance(core.Step());Assert.Equal(n,fake.Writes.Count);}
+
+    // ---- outside review (Gemini)
+
+    // #4: a hand-back that finds the lock cannot be had says so (noLock), whatever the let-go was for, so the host refuses a later switch-on
+    // (DeviceHost's NodeAskLocked reads the snapshot's reason) instead of starting a take-over that cannot take.
+    [Fact]
+    public void A_hand_back_that_cannot_have_the_lock_reports_no_lock()
+    {
+        Take();
+        corsairLock.Problem="the lock cannot be made";
+        core.Allow("off");
+        At(10000);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("noLock",core.Snapshot.Reason);
+        Assert.Equal("none",core.Snapshot.Sent);
+        Assert.False(core.Snapshot.PortOpen);
+        RunTo(12000);
+        Assert.Equal("noLock",core.Snapshot.Reason);
+        Settled();
+    }
+
+    // #5: once its worker has stopped, the core closes a port left open and completes every let-go, one asked for later included.
+    [Fact]
+    public void Close_closes_the_port_and_completes_every_let_go()
+    {
+        Take();
+        var waiting=core.LetGoAsync(TimeSpan.Zero);
+        core.Close();
+        Assert.True(waiting.IsCompleted);
+        Assert.Equal(fake.Opens,fake.Closes);
+        Assert.True(core.LetGoAsync(TimeSpan.FromSeconds(1)).IsCompleted);
+        Settled();
+    }
 }

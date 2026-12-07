@@ -203,6 +203,20 @@ public sealed class NodeWorkerTests:IDisposable
         Settled();
     }
 
+    // Outside review (Gemini) #5: a worker stopped while the fans are held leaves no port open and no let-go waiting.
+    [Fact]
+    public async Task Dispose_closes_the_port_and_completes_a_let_go()
+    {
+        core.Post(Scene());core.Allow(null);
+        var worker=Worker();
+        try{await Waits.Until(()=>core.Snapshot.State=="driving");}
+        finally{await Stop(worker);}
+        Assert.Equal(1,fake.Opens);
+        Assert.Equal(1,stuck.Disposes);                                       // the worker's port was closed
+        Assert.True(core.LetGoAsync(TimeSpan.Zero).IsCompleted);
+        Settled();
+    }
+
     // Counts begins and ends; Unbalanced counts an End with no Begin open or a Begin while one is open.
     sealed class CountingPeriod:ITimerPeriod
     {

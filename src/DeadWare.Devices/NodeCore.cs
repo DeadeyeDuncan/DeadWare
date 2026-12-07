@@ -35,7 +35,7 @@ internal sealed class NodeCore:INode
         FanReasons.Waking or FanReasons.Starting or FanReasons.Asleep=>NodeLetGo.None,
         _=>insideMinute?shortForm:NodeLetGo.Full,
     };
-    static bool AnotherProgram(string reason)=>reason is FanReasons.ICue or FanReasons.Service or FanReasons.CorsairProgram or FanReasons.DeadLight or FanReasons.OtherOpenRgb or FanReasons.OpenRgbHasIt;
+    internal static bool AnotherProgram(string? reason)=>reason is FanReasons.ICue or FanReasons.Service or FanReasons.CorsairProgram or FanReasons.DeadLight or FanReasons.OtherOpenRgb or FanReasons.OpenRgbHasIt;
 
     enum Outcome{Done,Busy,Failed,Gone,NoLock,Quiet}
     // NoBox and TwoBoxes end at a Recheck whose Count() shows the change, or at Resume; NoLock lasts the run.
@@ -59,7 +59,7 @@ internal sealed class NodeCore:INode
     FanScene? posted;
     string? forbidden=FanReasons.Starting,detail;                         // nobody has allowed holding yet
     int allows,quiets,resumes,plays;
-    bool quiet,recheck,takeOver;
+    bool quiet,recheck,takeOver,closed;
     List<Waiter>? waiters;
     volatile NodeSnapshot snapshot=NodeSnapshot.Idle;
     long busySince;
@@ -126,9 +126,20 @@ internal sealed class NodeCore:INode
     {
         var t=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var at=Now();
-        lock(sync){forbidden=FanReasons.NoLighting;detail=null;(waiters??=[]).Add(new(t,at,left));}
+        lock(sync){if(closed){t.TrySetResult();return t.Task;}forbidden=FanReasons.NoLighting;detail=null;(waiters??=[]).Add(new(t,at,left));}
         Nudge?.Invoke();
         return t.Task;
+    }
+
+    // Outside review (Gemini) #5: for the worker's shell once its loop has ended (or could not be joined): the port is closed with nothing sent and
+    // every let-go, one asked for later included, is completed, so no handle and no waiting task outlive the worker.
+    public void Close()
+    {
+        List<Waiter>? late;
+        lock(sync){closed=true;late=waiters;waiters=null;}
+        ClosePort();
+        if(late is not null) foreach(var w in late) w.Task.TrySetResult();
+        lock(sync){var list=pending.ToArray();pending.Clear();foreach(var w in list) w.Task.TrySetResult();}
     }
 
     // Any thread, any number of times: closes the open port, which ends a call under way; the unit it interrupts fails and still exits the lock.
@@ -484,7 +495,8 @@ internal sealed class NodeCore:INode
                         letTries==0?FanSent.None:letResetOk?FanSent.Cut:FanSent.Failed);
                     return;
                 case Outcome.NoLock:
-                    hold=Hold.NoLock;holdReason=FanReasons.NoLock;holdDetail=null;
+                    // Outside review (Gemini) #4: the snapshot says noLock whatever the let-go was for, as Lost does, so the host refuses a switch-on.
+                    hold=Hold.NoLock;holdReason=FanReasons.NoLock;holdDetail=null;letReason=FanReasons.NoLock;letDetail=null;
                     FinishLetGo($"{Prefix}closed without a hand-back ({corsairLock.Problem??"the lock cannot be had"})",letTries==0?FanSent.None:letResetOk?FanSent.Cut:FanSent.Failed);
                     return;
                 case Outcome.Quiet: GoQuiet(Volatile.Read(ref quiets));return;
