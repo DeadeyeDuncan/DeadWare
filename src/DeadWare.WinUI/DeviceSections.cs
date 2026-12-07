@@ -62,6 +62,11 @@ internal sealed class DeviceSections
     private readonly TextBlock readingsNote = LightingPage.Muted(HubTexts.ReadingsNote);
     private readonly Border readingsSection;
     private string readingsShown = "";
+    // Lighting 6, the front fans: their Effect and Colours sections, the extra line of the own-effect note, and the note under Brightness and
+    // Colour correction while the fans are not driven (null: none).
+    private readonly FanSections fans;
+    private readonly TextBlock offNote = LightingPage.Muted(FanTexts.OffNote), correctionNote = LightingPage.Muted("");
+    private string? fanNote;
     // sleepSending: sleep time changes on their way, while which a state doesn't move the drop-down.
     private int sleepSending;
     // Key colours and Layers: the count, the button that opens the large keyboard view on that part, and why it can't be used.
@@ -81,10 +86,12 @@ internal sealed class DeviceSections
     /// <param name="queue">The page's queue, for the sliders' throttles.</param>
     /// <param name="send">The page's send: the reply comes back on the UI thread, and not at all from a client the page no longer follows.</param>
     /// <param name="open">The page's way into the large keyboard view for a keyboard and a part; false when it can't open.</param>
-    public DeviceSections(DispatcherQueue queue, Action<HostMessage, Action<Reply>?> send, Func<string, KeyboardEditor.EditorPart, bool> open)
+    /// <param name="openFanColour">The page's colour picker for a front fan (0 bottom, 1 middle, 2 top), the row's name and the control to open under.</param>
+    public DeviceSections(DispatcherQueue queue, Action<HostMessage, Action<Reply>?> send, Func<string, KeyboardEditor.EditorPart, bool> open, Action<int, string, FrameworkElement> openFanColour)
     {
         this.send = send;
         this.open = open;
+        fans = new FanSections(queue, send, openFanColour);
         paintKeys.Click += (_, _) => Open(KeyboardEditor.EditorPart.KeyColours);
         editLayers.Click += (_, _) => Open(KeyboardEditor.EditorPart.Layers);
         keyColoursSection = Section(Label("Key colours"), Row(keysCount, paintKeys), keysNote);
@@ -115,9 +122,10 @@ internal sealed class DeviceSections
         Grid.SetColumn(reset, 1);
         header.Children.Add(heading);
         header.Children.Add(reset);
-        correctionSection = Section(header, red.Root, green.Root, blue.Root, LightingPage.Muted(CorrectionText), partsNote);
+        correctionSection = Section(header, red.Root, green.Root, blue.Root, LightingPage.Muted(CorrectionText), partsNote, correctionNote);
 
-        Note = NoteBox(noteText);
+        // The own-effect note, with the fans' line under it while OpenRGB lights them (shown only then).
+        Note = NoteBox(new StackPanel { Spacing = 8, Children = { noteText, offNote } });
 
         // The mouse's Battery and Sleep.
         AutomationProperties.SetName(batteryBar, MouseTexts.Battery);
@@ -144,10 +152,10 @@ internal sealed class DeviceSections
     public Border Note { get; }
 
     /// <summary>
-    /// The sections in order, which go under the card's zone rows: the mouse's line, Battery and Sleep (lighting 4), the hub's Readings (lighting 5), then Key colours,
-    /// Lighting mode, Layers, Brightness, Colour correction.
+    /// The sections in order, which go under the card's zone rows: the mouse's line, Battery and Sleep (lighting 4), the hub's Readings (lighting 5), the front
+    /// fans' Effect and Colours (lighting 6), then Key colours, Lighting mode, Layers, Brightness, Colour correction.
     /// </summary>
-    public IEnumerable<UIElement> Sections => [sharedColours, batterySection, sleepSection, readingsSection, keyColoursSection, modeSection, layersSection, brightnessSection, correctionSection];
+    public IEnumerable<UIElement> Sections => [sharedColours, batterySection, sleepSection, readingsSection, fans.Effect, fans.Colours, keyColoursSection, modeSection, layersSection, brightnessSection, correctionSection];
 
     /// <summary>A keyboard's Saved looks section, which goes above the card's zone rows; collapsed for any other device.</summary>
     public Border Looks => looks.Root;
@@ -164,15 +172,24 @@ internal sealed class DeviceSections
     /// <param name="viewable">The large keyboard view can open: the page is in picture mode.</param>
     /// <param name="hubReadings">The session's last hub readings with their age, for the hub's Readings section.</param>
     /// <param name="pictureApplies">The desk picture applies, so the hub's fans are the radiator's.</param>
-    public void Update(DeviceView next, int page, IReadOnlyList<string>? labels, bool live, bool viewable, (HubReadings Readings, TimeSpan Age)? hubReadings, bool pictureApplies)
+    /// <param name="fan">For the front fans' box, how it is lit and the settings its card shows; null for any other device.</param>
+    public void Update(DeviceView next, int page, IReadOnlyList<string>? labels, bool live, bool viewable, (HubReadings Readings, TimeSpan Age)? hubReadings, bool pictureApplies, FanCard? fan = null)
     {
         device = next;
         pageBrightness = page;
         this.viewable = viewable;
         bool hardware = next.Kind == PaintKind.Hardware, unsupported = next.Kind == PaintKind.Unsupported;
-        enabled = live && next.Kind == PaintKind.Direct;
-        LightingPage.Show(Note, hardware);
-        if (hardware) ShowNote(next.OwnEffect);
+        // The front fans take Brightness and Colour correction only while DeadWare lights them, whatever the box's listing says.
+        enabled = live && next.Kind == PaintKind.Direct && (fan is null || fan.Driven);
+        // Lighting 6: with OpenRGB lighting the fans the note is today's, and the fans' line goes under it.
+        bool offFans = fan is { Route: FanRoutes.OpenRgb, Switching: false };
+        LightingPage.Show(Note, hardware || offFans);
+        LightingPage.Show(offNote, offFans);
+        if (hardware || offFans) ShowNote(next.OwnEffect);
+        fanNote = fan is null || fan.Driven ? null : fan.Route == FanRoutes.OpenRgb && !fan.Switching ? FanTexts.AsToday : FanTexts.NotLit;
+        brightnessSection.Opacity = correctionSection.Opacity = fanNote is null ? 1 : 0.38;
+        correctionNote.Text = fanNote ?? "";
+        LightingPage.Show(correctionNote, fanNote is not null);
         // A device DeadWare can't drive has no sections; its sliders' waiting changes and drags go with them.
         // Lighting mode shows for a keyboard, and for a device with a mode saved while it was one, so that mode can be seen and cleared.
         LightingPage.Show(modeSection, !unsupported && (next.Keyboard || next.LightingMode is not null));
@@ -207,6 +224,7 @@ internal sealed class DeviceSections
         ShowParts(labels);
         ShowMouse(live);
         ShowReadings(next.Hub, hubReadings, pictureApplies);
+        fans.Update(fan, live);
     }
 
     /// <summary>
@@ -329,6 +347,7 @@ internal sealed class DeviceSections
         enabled = false;
         mode.IsEnabled = reset.IsEnabled = paintKeys.IsEnabled = editLayers.IsEnabled = sleep.IsEnabled = false;
         looks.Disable();
+        fans.Disable();
         foreach (var slider in new[] { speed, brightness, red, green, blue })
         {
             slider.Cancel();
@@ -340,6 +359,7 @@ internal sealed class DeviceSections
     public void Leave()
     {
         foreach (var slider in new[] { speed, brightness, red, green, blue }) slider.Leave();
+        fans.Leave();
     }
 
     /// <summary>A colour channel's slider, 0 to 200 with a tick at 100, whose change sends all three channels as the sliders show them.</summary>
@@ -396,8 +416,10 @@ internal sealed class DeviceSections
     private void ShowBrightnessNote()
     {
         int own = brightness.Value;
-        bool shown = own < 100 || pageBrightness < 100;
-        if (shown) brightnessNote.Text = $"Works with the page's Brightness: {own}% of {pageBrightness}% here.";
+        // The fans' note, while they aren't driven, takes the place of the page-brightness note.
+        bool shown = fanNote is not null || own < 100 || pageBrightness < 100;
+        if (fanNote is not null) brightnessNote.Text = fanNote;
+        else if (shown) brightnessNote.Text = $"Works with the page's Brightness: {own}% of {pageBrightness}% here.";
         LightingPage.Show(brightnessNote, shown);
     }
 

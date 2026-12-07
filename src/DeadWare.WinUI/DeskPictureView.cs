@@ -50,6 +50,13 @@ internal sealed class DeskPictureView : UserControl
     private static readonly Color PumpFill = Hex(0x0B1118), CardFill = Hex(0x141B27), CardEdge = Hex(0x2B384D), PsuFill = Hex(0x0D121A), PsuEdge = Hex(0x1E2939), PsuInk = Hex(0x465367);
     // An unlit part is outlined in the mockup's unlit rear-fan colour; a part running its own effect is drawn in the mockup's front-fan grey.
     private static readonly Color Unlit = Hex(0x33415A), Grey = Hex(0x5B6778), White = Hex(0xFFFFFF), Black = Hex(0x000000);
+    // Lighting 6: a front fan DeadWare drives, as the mockup draws it: its dark rim and centre rings, with 16 soft dots over them. The ring is
+    // 25 units in radius and the centre ring 8.5 (0.34 of it); a rim dot's glow reaches 0.6 and a centre dot's 0.48 of the ring's radius.
+    private static readonly Color FanRim = Hex(0x18202D), FanCentre = Hex(0x141B26);
+    private const float FanRingRadius = 25, FanCentreRadius = 8.5f, FanRimWidth = 5, FanCentreWidth = 3;
+    private const double FanRimGlow = 0.6, FanCentreGlow = 0.48;
+    // The packed colours of the fans' 48 lights (RRGGBB each), and the least brightness (of 255) at which a dot is drawn: the mockup's 0.012.
+    private const int FanLightChars = 288, FanLeastLevel = 4;
     private static readonly CanvasStrokeStyle RoundCaps = new() { StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round };
     // SVG's stroke-dasharray "9 5" on a 2-wide stroke; Win2D counts dashes in stroke widths.
     private static readonly CanvasStrokeStyle KeyRows = new() { CustomDashStyle = [4.5f, 2.5f] };
@@ -75,6 +82,10 @@ internal sealed class DeskPictureView : UserControl
     private (KeyMapView Map, KeyShapeSet? Set)? keyShapes;
     private string? selected, shownName;
     private bool lightsOn = true, live, waveRunning;
+    // Lighting 6: whether DeadWare drives the front fans, the latest packed colours of their 48 lights while it does (null: none yet), and the
+    // caption under "front fans ×3" (FanTexts.Caption; null for none).
+    private bool fansDriven;
+    private string? fanLights, fanCaption;
     // The keyboard's stop is the PC tower (desk view only), which is not a part and so never the selection; keyboardFocus: the control
     // has focus from the keyboard, the only time the tower's stop is drawn.
     private bool towerStop, keyboardFocus;
@@ -191,6 +202,20 @@ internal sealed class DeskPictureView : UserControl
     {
         if (colors is null && frame is null) return;
         frame = colors;
+        Redraw();
+    }
+
+    /// <summary>
+    /// Lighting 6: the front fans. <paramref name="driven"/>: DeadWare lights them, so each is drawn as 16 dots in the colours of
+    /// <paramref name="lights"/> (the 48 lights packed as RRGGBB, in <see cref="FanMap"/>'s order), or as unlit rings while the lights are off or
+    /// none have come yet; otherwise the part's own-effect or unlit look is kept. <paramref name="caption"/> goes under "front fans ×3".
+    /// </summary>
+    public void ShowFans(bool driven, string? lights, string? caption)
+    {
+        if (fansDriven == driven && fanLights == lights && fanCaption == caption) return;
+        fansDriven = driven;
+        fanLights = lights;
+        fanCaption = caption;
         Redraw();
     }
 
@@ -787,11 +812,12 @@ internal sealed class DeskPictureView : UserControl
 
         // Front fans: one glow for the three while they're lit.
         var rings = Of(PartKind.FanRing);
-        var litRings = rings.Where(r => LookOf(r).Look == Look.Lit).ToArray();
+        // A driven fan is drawn by its own dots, so the ring's glow stays out of it.
+        var litRings = fansDriven ? Array.Empty<ResolvedPart>() : rings.Where(r => LookOf(r).Look == Look.Lit).ToArray();
         if (litRings.Length > 0) Glow(ds, Union(rings.Select(r => r.Part.Box)), g => { foreach (var r in litRings) g.DrawCircle((float)r.Part.Box.CenterX, (float)r.Part.Box.CenterY, (float)(r.Part.Box.W / 2), LookOf(r).Color, 6); });
         foreach (var r in rings) DrawFanRing(ds, r);
         Caption(ds, "front fans ×3", 528, 336, 10, Labels, Anchor.Middle, 120);
-        if (rings.Any(r => r.OwnEffect)) Caption(ds, OwnEffectNote, 528, 349, 9, CaptionGrey, Anchor.Middle, 120);
+        if (fanCaption is { Length: > 0 } && rings.Any(r => r.Found)) Caption(ds, fanCaption, 528, 349, 9, CaptionGrey, Anchor.Middle, 120);
 
         // Power supply shroud.
         ds.FillRoundedRectangle(150, 372, 420, 58, 6, 6, PsuFill);
@@ -877,10 +903,49 @@ internal sealed class DeskPictureView : UserControl
         var center = new Vector2((float)b.CenterX, (float)b.CenterY);
         float r = (float)(b.W / 2);
         var (look, color) = LookOf(part);
-        ds.DrawCircle(center, r, color, 6);
+        if (fansDriven && look != Look.Missing) DrawDrivenFan(ds, part, center);
+        else ds.DrawCircle(center, r, color, 6);
         // Selected: a white outline just outside the ring, as the other fans.
         if (selected == part.Part.Id) ds.DrawCircle(center, r + 3 + 2, White, 2);
         if (look == Look.Missing) NotFoundNote(ds, b.CenterX, b.CenterY, Anchor.Middle);
+    }
+
+    /// <summary>
+    /// A front fan DeadWare drives, as the mockup's <c>paint</c> draws it: the dark rim ring and centre ring, then, while the lights are on and
+    /// the host has sent their colours, one soft dot for each of the fan's 16 lights (12 on the rim, 4 on the centre ring) at the light's
+    /// <see cref="FanLight.X"/> and <see cref="FanLight.Ly"/> from <see cref="FanMap.OwnerRig"/> (y up), in its colour as it is, with no
+    /// brightness curve. The dots are added to what is under them (<see cref="CanvasBlend.Add"/>), so overlapping glows add up. The picture's
+    /// top part, front1, is the map's fan 2, front2 is fan 1 and front3 fan 0. Lights off, or no colours yet: the rings alone.
+    /// </summary>
+    private void DrawDrivenFan(CanvasDrawingSession ds, ResolvedPart part, Vector2 center)
+    {
+        ds.DrawCircle(center, FanRingRadius, FanRim, FanRimWidth);
+        ds.DrawCircle(center, FanCentreRadius, FanCentre, FanCentreWidth);
+        int fan = part.Part.Id switch { "front1" => 2, "front2" => 1, "front3" => 0, _ => -1 };
+        if (!lightsOn || fan < 0 || fanLights is not { Length: FanLightChars } packed) return;
+        ds.Blend = CanvasBlend.Add;
+        try
+        {
+            foreach (var light in FanMap.OwnerRig.Lights)
+            {
+                if (light.Fan != fan || !int.TryParse(packed.AsSpan(6 * light.Index, 6), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out int rgb)) continue;
+                var level = Hex(rgb);
+                if (Math.Max(level.R, Math.Max(level.G, level.B)) < FanLeastLevel) continue;
+                float x = center.X + (float)(light.X * FanRingRadius), y = center.Y - (float)(light.Ly * FanRingRadius);
+                float radius = (float)(FanRingRadius * (light.Rim ? FanRimGlow : FanCentreGlow));
+                // The mockup's radial gradient: .96, .7, .26 and 0 of the colour at 0, .17, .45 and 1 of the radius.
+                var stops = new CanvasGradientStop[]
+                {
+                    new() { Position = 0f, Color = Color.FromArgb(245, level.R, level.G, level.B) },
+                    new() { Position = 0.17f, Color = Color.FromArgb(179, level.R, level.G, level.B) },
+                    new() { Position = 0.45f, Color = Color.FromArgb(66, level.R, level.G, level.B) },
+                    new() { Position = 1f, Color = Color.FromArgb(0, level.R, level.G, level.B) },
+                };
+                using var dot = new CanvasRadialGradientBrush(ds, stops) { Center = new Vector2(x, y), RadiusX = radius, RadiusY = radius };
+                ds.FillRectangle(x - radius, y - radius, 2 * radius, 2 * radius, dot);
+            }
+        }
+        finally { ds.Blend = CanvasBlend.SourceOver; }
     }
 
     /// <summary>The surface at the box's 720:450 shape, as wide as the space allows up to 1280 px and centred, sized in layout.</summary>
