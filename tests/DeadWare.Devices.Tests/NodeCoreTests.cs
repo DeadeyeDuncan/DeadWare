@@ -1164,8 +1164,10 @@ public sealed class NodeCoreTests:IDisposable
         Settled();
     }
 
+    // Outside review G5 (controller ruling): "no store within a minute of the last one sent" counts from the last 35 sent, so when both tries of a
+    // hand-back send their 35 the minute starts at the second.
     [Fact]
-    public void A_hand_backs_two_tries_count_as_one_store()
+    public void A_hand_backs_second_store_starts_the_minute()
     {
         Take();
         fake.SilentAt=0x33;
@@ -1179,11 +1181,11 @@ public sealed class NodeCoreTests:IDisposable
         At(71000);
         Assert.Equal("storing",core.Snapshot.Reason);
         Assert.Equal(1,LogCount("fans: the take waits 59 s: a store was sent less than a minute ago"));
-        At(129999);
+        At(130149);
         Assert.Equal(1,fake.Opens);
-        At(130000);                                                          // a minute after the first try's store
+        At(130150);                                                          // a minute after the second try's store
         Assert.Equal(2,fake.Opens);
-        RunTo(130100);
+        RunTo(130250);
         Assert.Equal("driving",core.Snapshot.State);
         Settled();
     }
@@ -1613,4 +1615,201 @@ public sealed class NodeCoreTests:IDisposable
         Assert.Equal(2,fake.Pictures.Count);
         Settled();
     }
+
+    // ---- final review D5: the worker's wiring of tuning, page brightness, the clock, its fade and repeat, the speed, a retake and the scene's origin.
+    // The expected pictures are computed here from the pure functions with a clock the test works out itself, never from the core's snapshot.
+
+    FanScene Moving(string effect,Dictionary<string,string>? settings=null,long? from=null,DeviceTuning? tuning=null,int page=100)=>new(effect,
+        FanEffectCatalogue.Filled(effect,settings),EffectKind.Static,null,[Steel,Orange],Steel,[null,null,null],null,tuning,page,false,
+        new FanStore(FanStoreKind.ColorShift,Steel,Orange),FanMap.Default,from??origin);
+    static Rgb[] Expected(FanScene s,FanClock c,double ms,DeviceTuning? tuning,int page,double? fade=null)
+        =>FanEffects.Frame(s,FanClocks.T(c,ms),ms,fade??FanClocks.Fade(c,ms)).Take(48).Select(x=>FanBytes.Sent(x,false,tuning,page)).ToArray();
+
+    // D5 (a): the page's brightness and the device's brightness and colour correction reach every light the worker sends.
+    [Fact]
+    public void The_pictures_carry_the_page_brightness_and_the_device_tuning()
+    {
+        var tuning=new DeviceTuning{Brightness=40,Correction=new DeviceCorrection{R=100,G=50,B=80}};
+        var s=Moving(FanEffectCatalogue.Follow,tuning:tuning,page:60);
+        var at=Take(s);
+        var c=FanClocks.Restart(s,at);
+        var sent=Assert.Single(fake.Pictures);
+        Assert.Equal(Expected(s,c,at,tuning,60),sent);
+        Assert.NotEqual(Expected(s,c,at,null,60),sent);
+        Assert.NotEqual(Expected(s,c,at,tuning,100),sent);
+        Settled();
+    }
+
+    // D5 (b, c): "Again and again" fades out over the last moments before the next play, then plays again from the start at the first picture due
+    // at or after it.
+    [Fact]
+    public void Again_and_again_fades_then_plays_again()
+    {
+        var s=Moving(FanEffectCatalogue.FirstLight,new(){["play"]="again",["every"]="5"});
+        var at=Take(s);
+        var c=FanClocks.Restart(s,at);
+        var next=c.NextMs!.Value;
+        Assert.Equal(at+300000,next);
+        var fading=at+40*Math.Floor((next-500-at)/40);                         // a picture on the grid inside the fade
+        RunTo(fading);
+        Assert.InRange(FanClocks.Fade(c,fading),0.01,0.99);
+        Assert.Equal(Expected(s,c,fading,null,100),fake.Pictures[^1]);
+        Assert.NotEqual(Expected(s,c,fading,null,100,fade:1),fake.Pictures[^1]);
+        var played=at+40*Math.Ceiling((next-at)/40);                          // the first picture due at or after the next play
+        RunTo(played);
+        var again=FanClocks.Restart(s,played,c.Owed);
+        Assert.Equal(played,core.Snapshot.Clock!.PlayedMs);
+        Assert.Equal(played+300000,core.Snapshot.Clock.NextMs);
+        Assert.Equal(Expected(s,again,played,null,100),fake.Pictures[^1]);
+        Settled();
+    }
+
+    // D5 (d): every take restarts the effect clock at its first picture, so First Light plays again after a retake (here after a wake).
+    [Fact]
+    public void A_retake_restarts_the_effect_clock_at_its_first_picture()
+    {
+        var s=Moving(FanEffectCatalogue.FirstLight);
+        var first=Take(s);
+        Assert.Equal(first,core.Snapshot.Clock!.AtMs);
+        core.Quiet();core.Step();
+        To(first+61000);
+        core.Resume();
+        double? retaken=null;
+        for(int k=0;k<20&&retaken is null;k++){var now=NowMs();var w=core.Step();if(core.Snapshot.State=="driving") retaken=now;else time.Advance(w);}
+        Assert.NotNull(retaken);
+        Assert.Equal(FanClocks.Restart(s,retaken.Value),core.Snapshot.Clock);
+        Assert.Equal(fake.Pictures[0],fake.Pictures[^1]);                     // First Light's first picture again
+        Settled();
+    }
+
+    // D5 (e): a posted scene moves the clock on through FanClocks.Next: a new speed keeps the effect where it is and changes its rate, another
+    // effect starts its clock again.
+    [Fact]
+    public void A_posted_scene_moves_the_clock_on()
+    {
+        var slow=Moving(FanEffectCatalogue.Scanner,new(){["speed"]="50"});
+        var at=Take(slow);
+        var c=FanClocks.Restart(slow,at);
+        To(at+1000);
+        var fast=Moving(FanEffectCatalogue.Scanner,new(){["speed"]="100"});
+        core.Post(fast);core.Step();
+        Assert.Equal(c with{Base=FanClocks.T(c,at+1000),AtMs=at+1000,Rate=6},core.Snapshot.Clock);
+        To(at+2000);
+        var other=Moving(FanEffectCatalogue.FirstLight);
+        core.Post(other);core.Step();
+        Assert.Equal(FanClocks.Restart(other,at+2000),core.Snapshot.Clock);
+        Settled();
+    }
+
+    // D5 (f): the effect clock runs on the scene's origin (the host's), not on the worker's own start.
+    [Fact]
+    public void The_clock_runs_on_the_scenes_origin()
+    {
+        var s=Moving(FanEffectCatalogue.Scanner,from:origin-5*time.TimestampFrequency);
+        var at=Take(s);
+        Assert.Equal(at+5000,core.Snapshot.Clock!.AtMs,6);
+        Assert.Equal(Expected(s,FanClocks.Restart(s,at+5000),at+5000,null,100),Assert.Single(fake.Pictures));
+        Settled();
+    }
+
+    // ---- final review D6: the lock's wait limits, the hand-back's 900 ms budget and the lock statistics, with a lock that makes a waiter wait on fake time.
+
+    // Design 5.4: a picture waits at most 100 ms for the lock, a take's unit and a hand-back at most 250 ms.
+    [Fact]
+    public void A_picture_waits_100_ms_for_the_lock_and_a_take_or_hand_back_250_ms()
+    {
+        var first=Take(Scene(Scanner));
+        RunTo(first+120);
+        To(first+200);
+        var done=core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        core.Step();
+        Assert.True(done.IsCompleted);
+        Assert.Equal("full",core.Snapshot.Sent);
+        Assert.Equal([250,250,250,100,100,100,250],corsairLock.Limits);
+        Settled();
+    }
+
+    // Design 5.8: the hand-back has 900 ms from its let-go. Here the lock is held elsewhere for 450 ms (the first try is refused after its 250 ms, the
+    // busy retry gets in at 450 ms), the reset is refused, and 100 ms later only 350 ms of the budget are left, less than a try's 400: no second try.
+    [Fact]
+    public void A_hand_back_slowed_by_the_lock_has_no_time_for_a_second_try()
+    {
+        Take();
+        int resets=fake.CountWrites(0x37,0x00);                               // the take's declaration
+        To(70000);
+        corsairLock.OtherHoldsUntil=start+TimeSpan.FromMilliseconds(70450);
+        fake.Status[0x37]=0x01;
+        core.Allow("noLighting");
+        core.Step();
+        RunTo(72000);
+        Assert.Equal(resets+1,fake.CountWrites(0x37,0x00));
+        Assert.Contains(Lines(),l=>l.StartsWith("fans: hand-back failed at ")&&l.EndsWith("; no time for a second try; closed"));
+        Assert.Equal("failed",core.Snapshot.Sent);
+        Assert.Equal(70450,(int)Math.Round(Holds()[^1].Enter));
+        Settled();
+    }
+
+    // Design 5.10: a picture skipped for a busy lock and the longest wait for the lock reach the statistics line.
+    [Fact]
+    public void The_statistics_line_counts_skipped_pictures_and_the_longest_wait_for_the_lock()
+    {
+        var first=Take(Scene(Scanner));
+        RunTo(first+1000);
+        corsairLock.Busy=true;
+        RunTo(first+1040);
+        corsairLock.Busy=false;
+        RunTo(first+1990);
+        corsairLock.OtherHoldsUntil=start+TimeSpan.FromMilliseconds(first+2030);
+        RunTo(first+10000);
+        var line=Assert.Single(Lines(),l=>l.StartsWith("fans: in the last 10 s: "));
+        Assert.Contains(", 1 skipped for the lock, ",line);
+        Assert.EndsWith("; longest wait for the lock 30 ms",line);
+        Settled();
+    }
+
+    // ---- outside review (GPT)
+
+    // G2 (design 5.8, ruling 6): another program that starts while a full hand-back waits for its second try ends the hand-back there; nothing more
+    // is sent to a box that program may already be using, and the hand-back is owed at the next take.
+    [Fact]
+    public void Another_program_between_the_hand_backs_tries_ends_it_with_nothing_more_sent()
+    {
+        Take();
+        int writes=fake.Writes.Count;
+        fake.Status[0x37]=0x01;
+        core.Allow("noLighting");
+        At(70000);                                                           // try 1: the reset is refused; try 2 is due 100 ms later
+        Assert.Equal(writes+1,fake.Writes.Count);
+        core.Allow("icue");
+        RunTo(72000);
+        Assert.Equal(writes+1,fake.Writes.Count);
+        Assert.Equal("letGo",core.Snapshot.State);
+        Assert.Equal("icue",core.Snapshot.Reason);
+        Assert.Equal("failed",core.Snapshot.Sent);
+        Assert.False(core.Snapshot.PortOpen);
+        Assert.Equal(1,LogCount("fans: hand-back stopped before its second try (another program is running); closed"));
+        Settled();
+    }
+
+    // G4 (design 5.8): a stop that comes while a take is under way, after its lit declaration and with the lights now off, hands back in full and
+    // stores black, as a stop of held fans does.
+    [Fact]
+    public void A_stop_during_a_take_after_its_declaration_hands_back_in_full()
+    {
+        core.Post(Scene());core.Allow(null);
+        core.Step();                                                         // unit 0: firmware
+        RunUntilCommands(6);                                                 // unit 1: the declaration (lit, Color Shift)
+        Assert.NotEqual("driving",core.Snapshot.State);
+        int writes=fake.Writes.Count;
+        core.Post(Scene(dark:true));
+        var done=core.LetGoAsync(TimeSpan.FromSeconds(1.5));
+        RunTo(NowMs()+500);
+        Assert.True(done.IsCompleted);
+        Assert.Equal(FivePackets(Black35),After(writes));
+        Assert.Equal("full",core.Snapshot.Sent);
+        Assert.Equal("black",core.Snapshot.Holds);
+        Assert.False(core.Snapshot.PortOpen);
+        Settled();
+    }
+    void RunUntilCommands(int n){for(int k=0;k<20&&fake.Writes.Count<n;k++) time.Advance(core.Step());Assert.Equal(n,fake.Writes.Count);}
 }

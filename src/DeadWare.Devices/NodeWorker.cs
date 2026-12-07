@@ -36,7 +36,7 @@ internal sealed class NodeWorker:IDisposable
     readonly Timer timer;
     readonly object watching=new(),periodLock=new();
     readonly HubWatch watch=new();                                        // under watching
-    readonly HashSet<string> faults=new();                                // the loop's thread only
+    readonly HashSet<string> faults=new();                                // the loop's thread only (Follow's lines under periodLock, on it too)
     bool watchOff;                                                        // under watching
     bool periodHeld,periodOff;                                            // under periodLock
     long seen;                                                            // under watching: the BusySince of the last look
@@ -69,11 +69,13 @@ internal sealed class NodeWorker:IDisposable
         if(!thread.Join(JoinLimit)) log.Write("fans: the worker's thread did not end within 2 s");
         lock(watching) watchOff=true;
         timer.Dispose();
-        lock(periodLock){periodOff=true;if(periodHeld){periodHeld=false;period.End();}}
+        lock(periodLock){periodOff=true;if(periodHeld){periodHeld=false;try{period.End();}catch(Exception){}}}
     }
 
     // A nudge during a step sets the signal, so the wait after it returns at once. The signal is reset only after the wait and before the next
     // step copies its inputs, and Dispose sets stopping before the signal, so neither a nudge nor the stop is lost.
+    // Deferred minor (final review): a period call that throws no longer ends the thread (Follow catches it), so the loop ends only at Dispose,
+    // which gives a held period back.
     void Loop()
     {
         while(!stopping.IsSet)
@@ -87,14 +89,20 @@ internal sealed class NodeWorker:IDisposable
         }
     }
 
-    // The timer period follows the snapshot: begun when it reaches driving, ended when it leaves; after Dispose nothing is begun again.
+    // The timer period follows the snapshot: begun when it reaches driving, ended when it leaves; after Dispose nothing is begun again. It counts
+    // as held only after a Begin that returned, and as given back once End is called, whether End returns or throws. A call that throws is logged
+    // once, by its exception's type.
     void Follow(bool driving)
     {
         lock(periodLock)
         {
             if(driving==periodHeld||driving&&periodOff) return;
-            periodHeld=driving;
-            if(driving) period.Begin();else period.End();
+            try
+            {
+                if(driving){period.Begin();periodHeld=true;}
+                else{periodHeld=false;period.End();}
+            }
+            catch(Exception e){var line=$"fans: the timer period could not be changed ({e.GetType().Name})";if(faults.Add(line)) log.Write(line);}
         }
     }
 

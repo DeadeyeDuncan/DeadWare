@@ -23,7 +23,7 @@ public static class FanEffects
         return Lerp(Lerp(Lerp(H3(i,j,k),H3(i+1,j,k),u),Lerp(H3(i,j+1,k),H3(i+1,j+1,k),u),v),
                      Lerp(Lerp(H3(i,j,k+1),H3(i+1,j,k+1),u),Lerp(H3(i,j+1,k+1),H3(i+1,j+1,k+1),u),v),w);
     }
-    static double Num(FanScene s,string key,int def)=>s.Settings is not null&&s.Settings.TryGetValue(key,out var v)&&int.TryParse(v,out var n)?n:def;
+    static double Num(FanScene s,string key,int def)=>s.Settings is not null&&s.Settings.TryGetValue(key,out var v)&&int.TryParse(v,System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out var n)?n:def;
     static string Str(FanScene s,string key,string def)=>s.Settings is not null&&s.Settings.TryGetValue(key,out var v)&&v is not null?v:def;
     static FanColor Of(Rgb c)=>new(c.R/255.0,c.G/255.0,c.B/255.0);
     // The fan's own colour where the effect shows it, else the shared one (design 8.3); Gears' fallback is c0 and is applied there.

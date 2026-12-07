@@ -60,6 +60,18 @@ public class DeskGeometryTests
             Assert.Equal(own?"Own effect":"Inside PC",DeskGeometry.Where(Arranged(hub),hub));
         }
     }
+    // Final review D3: the front fans on their own (route own: the switch is on and the worker does not hold them) are not painted by DeadWare either,
+    // so the device list, the plain desk and the layout editor show them as an own effect, as they show a hub on its own.
+    [Fact] public void Scene_FansOnTheirOwn_HaveOwnEffectOnlyWhileOwn()
+    {
+        foreach(var (route,own) in new (string?,bool)[]{(FanRoutes.Own,true),(FanRoutes.Driven,false),(FanRoutes.OpenRgb,false),(null,false)})
+        {
+            var fans=Dev(FanIdentity.Key,"Corsair Lighting Node Pro",kind:PaintKind.Direct)with{Fans=route};var s=Scene(Arranged(fans),new[]{fans},open:true);
+            Assert.Equal(own,Assert.Single(s.Items,i=>i.Kind==DeskItemKind.Device).OwnEffect);
+            var where=DeskGeometry.Where(Arranged(fans),fans);
+            if(own) Assert.Equal("Own effect",where);else Assert.NotEqual("Own effect",where);
+        }
+    }
     [Fact] public void Scene_UnplacedDevice_IsInNotPlacedWithNoItem()
     {
         var l=Arranged(Kb,Ram);l=DeskGeometry.SetUnplaced(l,new[]{Kb,Ram},Kb.Key,true);

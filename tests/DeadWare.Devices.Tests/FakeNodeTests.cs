@@ -305,7 +305,9 @@ public sealed class FakeNodeTests
         Assert.Equal(FanStates.Driving,node.Snapshot.State);Assert.Equal(1,changed);
         node.Allow(FanReasons.ICue,"detail");
         Assert.Equal(FanStates.LetGo,node.Snapshot.State);Assert.Equal(FanReasons.ICue,node.Snapshot.Reason);
-        Assert.Equal("full",node.Snapshot.Sent);Assert.Equal(FanHolds.Chosen,node.Snapshot.Holds);Assert.Equal(2,changed);
+        Assert.Equal("none",node.Snapshot.Sent);Assert.Equal(FanHolds.Chosen,node.Snapshot.Holds);Assert.Equal(2,changed);   // final review D10: as the worker
+        node.Drive();node.Allow(FanReasons.NoLighting);
+        Assert.Equal("full",node.Snapshot.Sent);                              // outside the minute a lighting stop hands back in full
         node.Drive();
         var task=node.LetGoAsync(TimeSpan.FromMilliseconds(1500));
         Assert.True(task.IsCompletedSuccessfully);

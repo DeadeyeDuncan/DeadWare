@@ -219,6 +219,22 @@ public sealed partial class DeviceHostTests
         Assert.DoesNotContain(seen.Skip(placed+1).Take(allowed-placed-1),e=>e.Kind=="allow");
     }
 
+    // Final review D5 (g): every scene carries the host's epoch as its origin, so the fans' effects keep time with the desk's (design 5.9, 8.6).
+    [Fact]
+    public async Task Every_posted_scene_carries_the_hosts_epoch()
+    {
+        SaveFans();Unlisted();
+        time.Advance(TimeSpan.FromSeconds(3));
+        var epoch=time.GetTimestamp();
+        var node=new FakeNode();
+        var h=Build(node:node,detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(node));
+        Assert.True((await Send(h,new SetLightsOnRequest(false))).Ok);
+        await AdvanceUntil(()=>node.Posts.Count>=2&&node.Posts[^1].Dark);
+        Assert.All(node.Posts,p=>Assert.Equal(epoch,p.Origin));
+    }
+
     // Design 6.5: a program that blocks lighting forbids the hub, then the fans, both while OpenRGB still runs.
     [Fact]
     public async Task A_blocking_conflict_forbids_both_before_OpenRGB_is_stopped()
@@ -344,6 +360,41 @@ public sealed partial class DeviceHostTests
         Assert.True(seen[nodeAt].Running);
         Assert.True(runner.At(0).Killed);
         Assert.Empty(LogLines("fans hand-back"));
+    }
+
+    // Final review D1 (design 5.8, 6.5): a loop turn that runs while a Stop has set status Stopping but not yet cancelled the loop sends the fans no
+    // forbid of its own. The worker would take such a forbid for an ordinary let-go, which inside the minute closes with nothing sent, and the stop's
+    // own let-go would then find nothing held. The stop is held in its state handler, between its status and its cancel, for two slow turns.
+    [Fact]
+    public async Task A_turn_during_the_stop_sends_the_fans_no_forbid_before_the_stops_let_go()
+    {
+        SaveFans();Unlisted();
+        var events=new List<Ev>();
+        var node=new FakeNode{AutoLetGo=false};
+        var h=Build(node:new Ordered(node,events,NewestRuns),detector:new HubDetector());Start(h);
+        await Until(()=>h.State.Status==HostStatus.Running);
+        await AdvanceUntil(()=>Allowed(node));
+        node.Drive();
+        await AdvanceUntil(()=>h.State.Fans?.State=="driving");
+        int from=0,counts=0,parked=0;
+        using var turned=new ManualResetEventSlim(false);
+        h.StateChanged+=s=>
+        {
+            if(s.Status!=HostStatus.Stopping||Volatile.Read(ref parked)!=0) return;
+            lock(events)from=events.Count;
+            counts=node.Counts;
+            Volatile.Write(ref parked,1);
+            turned.Wait(RealTimeCap);
+        };
+        var stop=Task.Run(()=>Send(h,new StopRequest()));
+        await Until(()=>Volatile.Read(ref parked)==1);
+        await AdvanceUntil(()=>node.Counts>=counts+2||Copy(events).Skip(from).Any(e=>e.Kind=="allow"));
+        turned.Set();
+        Assert.True((await stop).Ok);
+        await run!.WaitAsync(RealTimeCap);
+        var after=Copy(events).Skip(from).ToList();
+        Assert.Contains(after,e=>e.Kind=="letGo");
+        Assert.DoesNotContain(after.TakeWhile(e=>e.Kind!="letGo"),e=>e.Kind=="allow");
     }
 
     // Task 12 review, Minor 5: in mode openrgb the box was never held; the stop still gives the worker its let-go, which costs nothing.
@@ -641,7 +692,7 @@ public sealed partial class DeviceHostTests
         await AdvanceUntil(()=>h.State.Devices.Single(d=>d.Key=="nodepro").Fans=="driven",limit:TimeSpan.FromSeconds(1));
         lock(conflicts)conflicts.Add(ICue);
         await AdvanceUntil(()=>h.State.Fans?.State=="letGo");
-        Assert.Equal(new FanView("letGo","icue",null,"chosen","full"),h.State.Fans);
+        Assert.Equal(new FanView("letGo","icue",null,"chosen","none"),h.State.Fans);   // final review D10: the worker sends nothing for another program
     }
 
     // A changed snapshot raises one state; the turns after it, with nothing changed, raise none.

@@ -174,17 +174,20 @@ internal sealed class FanSections
         LightingPage.Show(settingRows, settingsShown);
         LightingPage.Show(play, info.Id == FanEffectCatalogue.FirstLight);
         play.IsEnabled = enabled;
+        // Task 15 minor 7: while a picked effect is on its way the shown effect's settings stay disabled (PickEffect), so none of them can send
+        // a change naming the old effect after the pick.
+        bool settingsEnabled = enabled && effectSending == 0;
         var values = FanEffectCatalogue.Filled(info.Id, shown.Settings.Settings?.GetValueOrDefault(info.Id));
         foreach (var setting in info.Settings)
         {
             string value = values[setting.Key];
-            if (setting.Options is null) sliders[setting.Key].Show(int.TryParse(value, out int number) ? number : setting.Default ?? 0, enabled);
+            if (setting.Options is null) sliders[setting.Key].Show(int.TryParse(value, out int number) ? number : setting.Default ?? 0, settingsEnabled);
             else
             {
                 // A pick of the user's on its way holds its own value, so a state that is older doesn't put the old one back.
                 if (choiceSending == 0) chosen[setting.Key] = value;
                 var group = choices[setting.Key];
-                group.IsEnabled = enabled;
+                group.IsEnabled = settingsEnabled;
                 int at = FanEffectCatalogue.Shown(setting).Select(option => option.Value).ToList().IndexOf(chosen[setting.Key]);
                 if (group.SelectedIndex != at)
                 {
@@ -271,6 +274,14 @@ internal sealed class FanSections
         if (syncing || !enabled || card is not { } shown || effect.SelectedItem is not ComboBoxItem { Tag: string id }) return;
         if (id == shown.Settings.Effect) return;
         var settings = new Dictionary<string, string>(FanEffectCatalogue.Filled(id, shown.Settings.Settings?.GetValueOrDefault(id)), StringComparer.Ordinal);
+        // Task 15 minor 7: the old effect's sliders drop a value waiting in their throttles and end a drag, and they and its options are disabled
+        // until the pick is answered and a state shows it (ShowEffect), so no change naming the old effect follows this pick.
+        foreach (var slider in sliders.Values)
+        {
+            slider.Cancel();
+            slider.Slider.IsEnabled = false;
+        }
+        foreach (var group in choices.Values) group.IsEnabled = false;
         effectSending++;
         send(new SetFanEffectRequest(id, settings), reply =>
         {

@@ -115,6 +115,8 @@ public sealed class NodeHostTests:IDisposable
         node.Snapshot=new NodeSnapshot(FanStates.LetGo,"silent",Holds:FanHolds.Black,Sent:"full");
         host.Problem="noBox";
         Assert.Equal(new FanView("letGo","silent",null,"black","full","noBox"),host.View(driven,(null,null)));
+        node.Snapshot=new NodeSnapshot(FanStates.LetGo,"icue",Holds:FanHolds.Chosen,Sent:"none");    // final review D10: Sent is the worker's, never a fixed "full"
+        Assert.Equal(new FanView("letGo","icue",null,"chosen","none","noBox"),host.View(driven,(null,null)));
         node.Drive();
         Assert.Equal("driving",host.View(driven,("icue",null)).State);
         Assert.True(host.Driving(driven));

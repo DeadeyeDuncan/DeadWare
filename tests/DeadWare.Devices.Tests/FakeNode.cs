@@ -227,14 +227,14 @@ sealed class FakeNodeTransport:INodeTransport
 // Lighting 6: the front fans' worker as the host and the device service see it. It records each call; Snapshot is settable and Raise() raises
 // Changed. Seen follows every Allow at once unless HoldSeen is true (ruling P10). HoldLetGo, when set, is the task LetGoAsync returns. AutoLetGo (on
 // by default): an Allow with a reason, or a LetGoAsync, while the snapshot is driving makes it letGo with that reason (noLighting for a LetGoAsync),
-// Sent full and Holds chosen, and raises. Drive sets a driving snapshot with a clock at 0 and raises.
+// Holds chosen and Sent as the real worker's table gives it outside the minute (full for a LetGoAsync, none for another program), and raises. Drive sets a driving snapshot with a clock at 0 and raises.
 sealed class FakeNode:INode
 {
     readonly object sync=new();
     readonly List<FanScene> posts=new();
     readonly List<(string? Reason,string? Detail)> allows=new();
     readonly List<TimeSpan> letGos=new();
-    int quiets,resumes,rechecks,takeOvers,plays,seen,boxes=1;
+    int quiets,resumes,rechecks,takeOvers,plays,seen,boxes=1,counts;
     bool portOpen;
     volatile NodeSnapshot snapshot=NodeSnapshot.Idle;
     public volatile TaskCompletionSource? HoldLetGo;
@@ -252,6 +252,8 @@ sealed class FakeNode:INode
     public int Rechecks{get{lock(sync)return rechecks;}}
     public int TakeOvers{get{lock(sync)return takeOvers;}}
     public int Plays{get{lock(sync)return plays;}}
+    // How many times Count() was called.
+    public int Counts{get{lock(sync)return counts;}}
     // What Count() returns.
     public int Boxes{get{lock(sync)return boxes;}set{lock(sync)boxes=value;}}
     // Whether the snapshot says the core has the box open; settable.
@@ -265,7 +267,13 @@ sealed class FakeNode:INode
         {
             allows.Add((forbidden,detail));
             if(!HoldSeen){seen++;snapshot=snapshot with{Seen=seen};}
-            if(AutoLetGo&&forbidden is not null&&snapshot.State==FanStates.Driving){snapshot=snapshot with{State=FanStates.LetGo,Reason=forbidden,Detail=detail,Sent="full",Holds=FanHolds.Chosen};raise=true;}
+            // Final review D10: Sent as the real worker's table gives it outside the minute (NodeCore.LetGoFor): another program, a wake, the start
+            // and sleep send nothing; every other reason the full hand-back.
+            if(AutoLetGo&&forbidden is not null&&snapshot.State==FanStates.Driving)
+            {
+                var sent=NodeCore.LetGoFor(forbidden,insideMinute:false)==NodeLetGo.Full?FanSent.Full:FanSent.None;
+                snapshot=snapshot with{State=FanStates.LetGo,Reason=forbidden,Detail=detail,Sent=sent,Holds=FanHolds.Chosen};raise=true;
+            }
         }
         if(raise) Raise();
     }
@@ -274,7 +282,7 @@ sealed class FakeNode:INode
     public void Recheck(){lock(sync)rechecks++;}
     public void TakeOver(){lock(sync)takeOvers++;}
     public void Play(){lock(sync)plays++;}
-    public int Count()=>Boxes;
+    public int Count(){lock(sync){counts++;return boxes;}}
     public Task LetGoAsync(TimeSpan left)
     {
         bool raise=false;

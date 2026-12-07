@@ -446,7 +446,14 @@ internal sealed class LightingPage : Page, IHeaderTool
     /// </summary>
     private void OnPreview(DeviceHostClient source, PreviewColors colors)
     {
-        Interlocked.Exchange(ref pendingFrame, new PreviewFrame(source, colors));
+        // Final review D4: a frame that waits from the same client is merged, not replaced (PreviewColors.Merge), so a fans-only frame cannot drop
+        // the one due full frame's desk colours before the UI thread shows it.
+        while (true)
+        {
+            var waiting = Volatile.Read(ref pendingFrame);
+            var next = new PreviewFrame(source, waiting is { } w && ReferenceEquals(w.Source, source) ? PreviewColors.Merge(w.Colors, colors) : colors);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref pendingFrame, next, waiting), waiting)) break;
+        }
         if (Interlocked.Exchange(ref frameQueued, 1) == 1) return;
         if (!queue.TryEnqueue(ShowFrame)) Volatile.Write(ref frameQueued, 0);
     }
@@ -945,8 +952,8 @@ internal sealed class LightingPage : Page, IHeaderTool
         }
         var colors = new Dictionary<string, string>(StringComparer.Ordinal);
         // Lighting 4 (ruling P7): a mouse that isn't connected gives no colours, so it is drawn unlit, still found and selectable. Lighting 5:
-        // so does a hub on its own (a part drawn as own effect, selectable all the same).
-        foreach (var device in deskDevices.Where(device => !MouseTexts.Unlit(device) && device.Hub != HubRoutes.Own))
+        // so does a hub on its own (a part drawn as own effect, selectable all the same). Lighting 6 (final review D3): and the fans on their own.
+        foreach (var device in deskDevices.Where(device => !MouseTexts.Unlit(device) && device.Hub != HubRoutes.Own && device.Fans != FanRoutes.Own))
             foreach (var zone in device.Zones ?? [])
                 if (zone?.Key is { } key && zone.Color is { } color) colors[key] = color;
         picture.SetStateColors(colors);

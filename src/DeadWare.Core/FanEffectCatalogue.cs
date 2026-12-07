@@ -70,7 +70,7 @@ public static class FanEffectCatalogue
         return filled;
     }
     // The window lists "every" as 5, 15, 30, 60 although its first option, 15, is the default (ruling P2); every other choice is listed as stored.
-    public static IReadOnlyList<FanOption> Shown(FanSetting setting)=>setting.Options is null?[]:setting.Key=="every"?setting.Options.OrderBy(o=>int.Parse(o.Value)).ToList():setting.Options;
+    public static IReadOnlyList<FanOption> Shown(FanSetting setting)=>setting.Options is null?[]:setting.Key=="every"?setting.Options.OrderBy(o=>int.Parse(o.Value,System.Globalization.CultureInfo.InvariantCulture)).ToList():setting.Options;
     static bool Whole(string v)=>v is "0" or "100"||(v.Length is 1 or 2&&v[0] is>='1' and<='9'&&v.All(char.IsAsciiDigit));
     public static string? Check(string id,IReadOnlyDictionary<string,string>? settings)
     {

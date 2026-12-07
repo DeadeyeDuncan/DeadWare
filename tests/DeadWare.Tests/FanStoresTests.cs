@@ -28,6 +28,24 @@ public class FanStoresTests
         var st=FanStores.For(s,null,false);
         Assert.Equal("#23415A",H(st.A));Assert.Equal("#80451F",H(st.B));
     }
+    // Final review D8 (design 5.8): the fans' device brightness and colour correction tune the stored colours too, with the page's brightness, so
+    // the hand-back does not jump to brighter or differently coloured fans. Directly and through FanScenes.Build with a nodepro tuning.
+    [Fact]
+    public void The_device_tuning_tunes_the_stored_colours()
+    {
+        var tuning=new DeviceTuning{Brightness=50,Correction=new DeviceCorrection{R=100,G=60,B=80}};
+        Rgb Tuned(string hex,int page){Rgb.TryParse(hex,out var c);return LightingLayers.TuneExact(c.R,c.G,c.B,tuning,page);}
+        var two=S("desk","#4682B4","#FF8A3D");two.Brightness=80;
+        var st=FanStores.For(two,tuning,false);
+        Assert.Equal(FanStoreKind.ColorShift,st.Kind);
+        Assert.Equal(Tuned("#4682B4",80),st.A);Assert.Equal(Tuned("#FF8A3D",80),st.B);
+        Assert.NotEqual(FanStores.For(two,null,false),st);
+        var one=FanStores.For(S("desk","#4682B4"),tuning,false);
+        Assert.Equal(new FanStore(FanStoreKind.Static,Tuned("#4682B4",100)),one);
+        Assert.NotEqual(FanStores.For(S("desk","#4682B4"),null,false),one);
+        two.Devices=new(){[FanIdentity.Key]=tuning};
+        Assert.Equal(st,FanScenes.Build(two,null,FanMap.Default,0).Store);
+    }
     [Theory]
     [InlineData("desk")]
     [InlineData("rainbow")]

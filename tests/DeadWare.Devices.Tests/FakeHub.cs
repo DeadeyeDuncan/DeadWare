@@ -45,14 +45,35 @@ sealed class FakeHubLock:ITestLock
     // The (enter, exit) times of every finished hold, in order.
     public List<(DateTimeOffset Enter,DateTimeOffset Exit)> Holds{get{lock(sync){Check();return holds.ToList();}}}
 
+    // Final review D6: each Enter's wait limit in milliseconds, in order.
+    public List<int> Limits{get{lock(sync){Check();return limits.ToList();}}}
+    readonly List<int> limits=new();
+    DateTimeOffset? otherUntil;
+    // Final review D6: another program holds the lock until this time on the clock given to the constructor, which must then be a
+    // FakeTimeProvider. An Enter made before it waits on that fake clock, as WaitOne(limitMs) would: it advances the clock to this time and
+    // succeeds when that is within its limit, else advances the clock by its limit and is refused. Busy still refuses at once without waiting.
+    public DateTimeOffset? OtherHoldsUntil{get{lock(sync)return otherUntil;}set{lock(sync)otherUntil=value;}}
+
     public bool Enter(int limitMs)
     {
+        TimeSpan wait;
+        bool refused;
         lock(sync)
         {
             if(held) Fail(owner==Environment.CurrentManagedThreadId
                 ?"the Corsair lock was entered again by the thread that holds it (the mutex is recursive: one Exit would leave it held)"
                 :"the Corsair lock was entered by another thread while a thread of ours held it (the worker makes every Enter on its own thread)");
+            limits.Add(limitMs);
             if(Busy||problem is not null) return false;
+            var left=otherUntil is{} until?until-clock.GetUtcNow():TimeSpan.Zero;
+            var limit=TimeSpan.FromMilliseconds(limitMs);
+            refused=left>limit;
+            wait=left<=TimeSpan.Zero?TimeSpan.Zero:refused?limit:left;
+        }
+        if(wait>TimeSpan.Zero) ((FakeTimeProvider)clock).Advance(wait);
+        if(refused) return false;
+        lock(sync)
+        {
             held=true;owner=Environment.CurrentManagedThreadId;enters++;enteredAt=clock.GetUtcNow();
             return true;
         }

@@ -1,3 +1,4 @@
+using System.Globalization;
 namespace DeadWare.Core;
 
 // The effect clock (design 8.6): t = Base + (now - AtMs)/1000 x Rate. PlayedMs is when the last play began; NextMs the next repeat of "Again and again"; Owed a play that fell in the dark.
@@ -6,11 +7,11 @@ public static class FanClocks
 {
     static string Setting(FanScene s,string key,string fallback)=>s.Settings is not null&&s.Settings.TryGetValue(key,out var v)?v:fallback;
     static bool Again(FanScene s)=>s.Effect==FanEffectCatalogue.FirstLight&&Setting(s,"play","once")=="again";
-    static double EveryMs(FanScene s)=>(int.TryParse(Setting(s,"every","15"),out var m)&&m>0?m:15)*60000.0;
+    static double EveryMs(FanScene s)=>(int.TryParse(Setting(s,"every","15"),NumberStyles.Integer,CultureInfo.InvariantCulture,out var m)&&m>0?m:15)*60000.0;
     public static double Rate(FanScene s)
     {
         if(FanEffectCatalogue.Find(s.Effect) is not{} e||!e.Settings.Any(x=>x.Key=="speed")) return 1;
-        var speed=int.TryParse(Setting(s,"speed","50"),out var v)?Math.Clamp(v,0,100):50;
+        var speed=int.TryParse(Setting(s,"speed","50"),NumberStyles.Integer,CultureInfo.InvariantCulture,out var v)?Math.Clamp(v,0,100):50;
         return Math.Pow(6,(speed-50)/50.0);
     }
     public static double T(FanClock c,double nowMs)=>c.Base+(nowMs-c.AtMs)/1000*c.Rate;

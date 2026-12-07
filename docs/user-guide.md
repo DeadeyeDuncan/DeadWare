@@ -432,7 +432,7 @@ The line under the switch says where things stand:
 - DeadWare can't save its lighting settings;
 - DeadWare can't use the lock Corsair programs share.
 
-A take-over that doesn't finish says "The take-over did not finish" and why; the switch goes back off and the fans stay with OpenRGB.
+A take-over that doesn't finish says "The take-over did not finish" and why: one of the reasons above, or that OpenRGB still has the fans, the box stopped answering or the PC went to sleep while it ran; the switch goes back off and the fans stay with OpenRGB.
 
 **Effects.** With the switch on, the Lighting page's card for the fans lists eight effects, all in the desk's colours:
 
@@ -463,11 +463,9 @@ Most effects have settings of their own, such as speed and direction. **Brightne
 - the box stopped answering;
 - this PC has more than one Lighting Node Pro;
 - OpenRGB still has the fans;
-- DeadWare can't save its lighting settings;
-- DeadWare can't use the lock Corsair programs share;
-- the PC went to sleep.
+- DeadWare can't use the lock Corsair programs share.
 
-When the hub is let go of for the same reason, one line covers both.
+While lighting is starting, while the PC wakes and while DeadWare waits out the minute described under **Storing in the box**, the line says instead that DeadWare takes the front fans in a moment. When the hub is let go of for the same reason, one line covers both.
 
 The programs that make DeadWare let go are iCUE, the Corsair services, any program whose name starts with iCUE or Corsair, DeadLight and another OpenRGB. For these DeadWare lets go **without storing anything and without sending anything**, because the program may already be using the box. Within about half a minute the fans then show what their box last stored. That can be lit although the lights are off, or dark although they are on. While iCUE runs, iCUE may light them itself.
 
@@ -484,6 +482,7 @@ That is: after **Quit DeadWare**, during an update, and after you sign out of Wi
 - **Sign-out.** When you sign out of Windows, restart it or shut it down, the lighting helper hands both back first; it has up to 3 seconds for that.
 - **Sleep.** DeadWare sends the fans nothing at all. About 10 seconds after waking it takes them again, unless a store was made in the last minute: then it waits out the minute. First Light plays at the take, if it is the chosen effect.
 - **A killed helper.** If the helper is ended in Task Manager or hangs, or the box stops answering, nothing is handed back: the fans keep their last picture for 10 to 30 seconds and then show what their box last stored.
+- **A hand-back that fails.** If the box refuses a packet of the hand-back or does not answer it, DeadWare waits a moment and sends the whole hand-back once more, if there is time left; it never tries a third time. When that fails as well, or the Corsair lock stays busy, DeadWare closes the box. If the failure came after the box had taken the hand-back's first packet, the fans may be dark, and while DeadWare runs the yellow line says "The fans may be dark."; otherwise they show what their box last stored, within about half a minute. Either way DeadWare stores the effect again the next time it takes the fans.
 
 **Storing in the box.** The box holds the last picture DeadWare stored in it, and that is what the fans show whenever DeadWare is not sending pictures. It was stored when the lights were doing what they did then, so it can differ from the lights now: if the helper is ended or the box stops answering, the fans may be dark although the lights are on, or lit although they are off, until DeadWare takes them again. DeadWare stores an effect in the box when it starts, after the PC wakes, when it hands the fans back and when you turn the switch on, a few times a day. It normally stores at most once a minute. Only stopping DeadWare and turning the switch off or on store sooner. So after a program that made DeadWare let go has gone, it can take up to a minute until DeadWare takes the fans again, and the fans show the box's own effect meanwhile.
 

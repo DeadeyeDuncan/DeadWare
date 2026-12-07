@@ -60,7 +60,7 @@ internal static class Program
             using var heldLock=portLock;
             // Lighting 5: one read of the detector's On per launch, recorded as LaunchedOn. Nothing sets On to false before the host does.
             var detector=new HubDetector();
-            var engine=new OpenRgbEngine(options.OpenRgbPath,configDir,new SystemProcessRunner(job,log),OpenRgbEngine.ProbePort,TimeProvider.System,log,ProtectedFolders.OpenRgbFolderCheck(Environment.IsPrivilegedProcess),dir=>{var hubOn=detector.Launching();OpenRgbConfig.Prepare(dir,log,hubOn,detector.NodeLaunchedOn);},portGuard);
+            var engine=new OpenRgbEngine(options.OpenRgbPath,configDir,new SystemProcessRunner(job,log),OpenRgbEngine.ProbePort,TimeProvider.System,log,ProtectedFolders.OpenRgbFolderCheck(Environment.IsPrivilegedProcess),dir=>OpenRgbConfig.PrepareLaunch(dir,log,detector),portGuard);
             // Lighting 3b: the key-press hook. The host starts it only while a keyboard's fade or ripple layer needs key presses and stops it
             // when it stops; it is disposed after the host.
             using IKeyPressSource keys=new KeyPressHook();

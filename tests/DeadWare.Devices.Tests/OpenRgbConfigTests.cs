@@ -21,6 +21,21 @@ public sealed class OpenRgbConfigTests:IDisposable
     const string Minimal="{\"Detectors\":{\"detectors\":{\"SteelSeries Aerox 9 Wireless\":false,\"Corsair iCUE Link System Hub\":true,\"Corsair Lighting Node Pro\":true}},\"LogManager\":{\"file_count_limit\":2}}";
     int LogLimit()=>Saved()["LogManager"]!["file_count_limit"]!.GetValue<int>();
 
+    // Final review D7: what Program's prepare callback runs before every launch. One Launching() read decides both detectors, and the file gets what
+    // the detector then records, so the host's LaunchedOn and NodeLaunchedOn always say how the OpenRGB that runs was started.
+    [Theory]
+    [InlineData(true,true)][InlineData(true,false)][InlineData(false,true)][InlineData(false,false)]
+    public void A_launch_writes_both_detectors_as_the_detector_records_them(bool hubOn,bool nodeOn)
+    {
+        var detector=new HubDetector{On=hubOn,NodeOn=nodeOn};
+        OpenRgbConfig.PrepareLaunch(dir,log,detector);
+        var detectors=Saved()["Detectors"]!["detectors"]!;
+        Assert.Equal(hubOn,detector.LaunchedOn);
+        Assert.Equal(nodeOn,detector.NodeLaunchedOn);
+        Assert.Equal(hubOn,(bool)detectors["Corsair iCUE Link System Hub"]!);
+        Assert.Equal(nodeOn,(bool)detectors["Corsair Lighting Node Pro"]!);
+    }
+
     [Fact] public void Fresh_folder_gets_only_the_disabled_detector_and_the_log_cap()
     {
         OpenRgbConfig.Prepare(dir,log);

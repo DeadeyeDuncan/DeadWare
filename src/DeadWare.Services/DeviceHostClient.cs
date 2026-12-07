@@ -13,7 +13,26 @@ internal enum ServeEnd { Closed, VersionMismatch, WrongElevation }
 /// <summary>The latest state and how many states the client has stored so far, read together: <see cref="Seq"/> never decreases and survives reconnects.</summary>
 internal readonly record struct HostSnapshot(HostState? State,long Seq);
 /// <summary>A preview frame: zone key to #RRGGBB, and for each painted device with a key map its lights' colours packed as RRGGBB per light, keyed by device key.</summary>
-public sealed record PreviewColors(IReadOnlyDictionary<string,string> Zones,IReadOnlyDictionary<string,string>? Lights);
+public sealed record PreviewColors(IReadOnlyDictionary<string,string> Zones,IReadOnlyDictionary<string,string>? Lights)
+{
+    /// <summary>
+    /// The frame that waits after <paramref name="next"/> arrives while <paramref name="waiting"/> is not shown yet (final review D4). A frame with no
+    /// zone colours (the front fans' lights alone) says nothing about the desk, so the waiting frame's zones stay; lights are merged per device, the
+    /// newer frame's winning, so a fans-only frame cannot drop the one due full frame's colours.
+    /// </summary>
+    public static PreviewColors Merge(PreviewColors? waiting,PreviewColors next)
+    {
+        if(waiting is null) return next;
+        IReadOnlyDictionary<string,string>? lights=next.Lights;
+        if(waiting.Lights is{Count:>0} old)
+        {
+            var merged=new Dictionary<string,string>(old,StringComparer.Ordinal);
+            foreach(var (key,value) in next.Lights??new Dictionary<string,string>()) merged[key]=value;
+            lights=merged;
+        }
+        return new(next.Zones.Count==0?waiting.Zones:next.Zones,lights);
+    }
+}
 /// <summary>
 /// A reply and the client's state count as the read loop read that reply's frame. The host writes a request's reply before the state the
 /// request caused, so once <see cref="DeviceHostClient.Snapshot"/> shows a Seq above <see cref="StatesBefore"/>, that state (or a later one) is in.

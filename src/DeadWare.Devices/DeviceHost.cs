@@ -801,6 +801,9 @@ internal sealed class DeviceHost : IAsyncDisposable
         (string? Reason,string? Detail) why=nodeHost!.Force is{} force?(force,nodeHost.ForceDetail):held;
         if(why.Reason is null&&!nodeHost.Allowing&&!scanned) return held;
         nodeWhy=why;
+        // Final review D1 (design 5.8, 6.5): while stopping, the stop's own let-go is the only thing that tells the worker to let go. A turn under
+        // way at the stop sends no forbid, since the worker would take it for an ordinary let-go and, inside the minute, close with nothing sent.
+        if(status==HostStatus.Stopping) return held;
         nodeHost.Allow(why.Reason,why.Detail);
         return held;
     }

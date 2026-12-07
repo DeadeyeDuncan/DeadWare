@@ -88,7 +88,7 @@ internal sealed class NodeCore:INode
     List<string>? deferred;
     readonly List<Waiter> pending=new();
     // The let-go under way: a full hand-back runs over several steps (a failed try waits AfterAbandon before the second).
-    bool letting,letBusyOnce,letResetOk,letStored;
+    bool letting,letBusyOnce,letResetOk;
     NodeLetGo letKind;
     int letTries;
     string letReason="";string? letDetail;
@@ -166,6 +166,15 @@ internal sealed class NodeCore:INode
         if(letting)
         {
             if(i.Waiters is not null){var d=Deadline();if(d<letDeadline) letDeadline=d;}   // fix round 1, I2: a stop's time left cuts the budget
+            // Outside review G2 (design 5.8, ruling 6): another program that starts before a full hand-back's next try ends it there, since that
+            // program may already be using the box; a stop's hand-back (a waiter) is not ended. FinishLetGo owes the hand-back to the next take.
+            if(letKind==NodeLetGo.Full&&pending.Count==0&&i.Forbidden is string other&&AnotherProgram(other)&&!AnotherProgram(letReason))
+            {
+                letReason=other;letDetail=i.Detail;owedOther=true;
+                FinishLetGo($"{Prefix}hand-back stopped before its {(letTries>0?"second":"first")} try (another program is running); closed",
+                    letTries==0?FanSent.None:letResetOk?FanSent.Cut:FanSent.Failed);
+                return Wait(i);
+            }
             LetGoStep();
             return Wait(i);
         }
@@ -173,6 +182,13 @@ internal sealed class NodeCore:INode
         {
             if(pending.Count>0) StartLetGo(FanReasons.NoLighting,null,NodeLetGo.Full,Deadline());
             else StartLetGo(i.Forbidden!,i.Detail,LetGoFor(i.Forbidden!,InsideMinute(),shortForm),Now()+HandBackBudget);
+            return Wait(i);
+        }
+        // Outside review G4 (design 5.8): a stop during a take whose first unit got through (the box is open and ours, and its declaration may have
+        // stored a lit effect) hands back in full, as for held fans, so with the lights off black is stored.
+        if(!held&&takeUnit>0&&pending.Count>0&&scene is not null&&Volatile.Read(ref port) is not null)
+        {
+            StartLetGo(FanReasons.NoLighting,null,NodeLetGo.Full,Deadline());
             return Wait(i);
         }
         if(!held&&takeUnit>0&&(i.Forbidden is not null||pending.Count>0))   // a take under way that is no longer allowed: nothing held yet
@@ -281,7 +297,7 @@ internal sealed class NodeCore:INode
         {
             case 0: r=Run(TakeLockMs,()=>{var f=Exchange(NodeFrame.Firmware());Log($"{Prefix}firmware {f[1]}.{f[2]}.{f[3]}");});break;
             case 1:
-                r=SendStoreSequence(scene!,TakeLockMs,true);
+                r=SendStoreSequence(scene!,TakeLockMs);
                 if(r!=Outcome.Busy) exempt=false;                          // the take-over's exemption is spent by its declaration unit, sent or failed
                 break;
             default:
@@ -410,15 +426,15 @@ internal sealed class NodeCore:INode
 
     // ---- letting go (design 5.6, 5.8)
 
-    // The five packets of a declaration and of a full hand-back, in one unit (ruling P23). newStore: this write starts a new store for the minute's
-    // bound (a hand-back's second try does not).
-    Outcome SendStoreSequence(FanScene s,int lockMs,bool newStore)=>Run(lockMs,()=>
+    // The five packets of a declaration and of a full hand-back, in one unit (ruling P23). Every 35 sent starts the minute's bound again: it counts
+    // from the last store sent, so a hand-back's second try that sends its 35 moves it on (outside review G5, controller ruling).
+    Outcome SendStoreSequence(FanScene s,int lockMs)=>Run(lockMs,()=>
     {
         Exchange(NodeFrame.Reset());
         letResetOk=true;
         Exchange(NodeFrame.Begin());
         Exchange(NodeFrame.Hardware());
-        if(newStore){lastStore=Now();letStored=true;}
+        lastStore=Now();
         holds=s.Store.IsBlack?FanHolds.Black:FanHolds.Chosen;
         Exchange(NodeFrame.Stored(s.Store));
         Exchange(NodeFrame.Commit());
@@ -426,7 +442,7 @@ internal sealed class NodeCore:INode
 
     void StartLetGo(string reason,string? detail,NodeLetGo kind,TimeSpan deadline)
     {
-        letting=true;letKind=kind;letReason=reason;letDetail=detail;letDeadline=deadline;letTries=0;letBusyOnce=false;letResetOk=false;letStored=false;letLocked.Clear();
+        letting=true;letKind=kind;letReason=reason;letDetail=detail;letDeadline=deadline;letTries=0;letBusyOnce=false;letResetOk=false;letLocked.Clear();
         letNextAt=Now();
         if(AnotherProgram(reason)) owedOther=true;                         // it may rewrite the box's groups
         Log($"{Prefix}let go ({Phrase(reason,detail)})");
@@ -454,7 +470,7 @@ internal sealed class NodeCore:INode
                     letTries==0?FanSent.None:letResetOk?FanSent.Cut:FanSent.Failed);
                 return;
             }
-            var r=SendStoreSequence(scene!,TakeLockMs,!letStored);       // fix round 1, I1: the first 35 of this let-go, whichever try writes it
+            var r=SendStoreSequence(scene!,TakeLockMs);
             now=Now();
             switch(r)
             {

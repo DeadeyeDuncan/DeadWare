@@ -200,4 +200,26 @@ public class FanEffectsTests
         }
         Assert.True(Peak(full[7])>0.05);
     }
+
+    // Deferred minor (final review): an effect's settings are read the same way whatever the PC's number format is. Here a culture whose minus
+    // sign is "4" would read the width "45" as -5 if the settings were parsed with the current culture.
+    [Fact]
+    public void Settings_are_read_whatever_the_number_format()
+    {
+        var s=Scene(FanEffectCatalogue.Lighthouse,"dir=cw;width=45");
+        var expected=Shown(s,1.0);
+        var before=System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            var odd=(System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            odd.NumberFormat.NegativeSign="4";
+            System.Globalization.CultureInfo.CurrentCulture=odd;
+            Assert.True(int.TryParse("45",out var n)&&n==-5);                   // the culture really reads it differently
+            Assert.Equal(expected,Shown(s,1.0));
+            var scanner=Scene(FanEffectCatalogue.Scanner,"speed=45");             // the clock's speed and First Light's "every" too
+            Assert.Equal(Math.Pow(6,-0.1),FanClocks.Rate(scanner),9);
+            Assert.Equal(45*60000.0,FanClocks.Restart(Scene(FanEffectCatalogue.FirstLight,"play=again;every=45"),0).NextMs);
+        }
+        finally{System.Globalization.CultureInfo.CurrentCulture=before;}
+    }
 }

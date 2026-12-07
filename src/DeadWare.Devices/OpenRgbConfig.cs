@@ -22,6 +22,14 @@ internal static class OpenRgbConfig
     // log of the run in progress; 2 keeps that one and the one before it, which a crash leaves, until the next start.
     public const int LogLimit=2;
 
+    // Program's prepare callback before every launch (final review D7): one Launching() read records both detectors, and the file gets exactly what
+    // it recorded, so LaunchedOn and NodeLaunchedOn always say how the OpenRGB that runs was started.
+    public static void PrepareLaunch(string configDir,HostLog log,HubDetector detector)
+    {
+        var hubOn=detector.Launching();
+        Prepare(configDir,log,hubOn,detector.NodeLaunchedOn);
+    }
+
     public static void Prepare(string configDir,HostLog log,bool hubDetector=true,bool nodeDetector=true)
     {
         Directory.CreateDirectory(configDir);

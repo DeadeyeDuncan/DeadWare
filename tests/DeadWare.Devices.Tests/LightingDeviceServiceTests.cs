@@ -719,6 +719,20 @@ public sealed class LightingDeviceServiceTests : IDisposable
             Assert.DoesNotContain("nodepro",svc.PreviewLights(s,0)?.Keys??new Dictionary<string,string>().Keys);
         }
     }
+    // Final review D9: the guard for the fans' key holds on its own. OpenRGB lists a Node Pro whose one zone has a matrix over all its lights and
+    // only a Direct mode, so nothing else would leave it out: the window's light entries still never carry nodepro (the host's entry is the
+    // fans' own, design 10.1).
+    [Fact] public void The_preview_leaves_a_matrixed_box_to_the_host()
+    {
+        var node=IndexOf(Node);
+        var c=session.Controllers[node];
+        session.Controllers[node]=c with{Zones=[new LightingZone(0,"Channel 1",48,new ZoneMatrix(48,1,Enumerable.Range(0,48).Select(i=>(uint)i).ToList()))],Modes=["Direct"],ActiveMode=0,LedNames=null};
+        svc.FansDriving=null;svc.Rescan();
+        var box=Assert.Single(svc.Devices,d=>d.Key=="nodepro");
+        Assert.NotNull(KeyMaps.Of(box));
+        Assert.Equal(PaintKind.Direct,LightingPaint.Paint(new LightingSettings(),box,0).Kind);
+        Assert.DoesNotContain("nodepro",svc.PreviewLights(new LightingSettings(),0)?.Keys??new Dictionary<string,string>().Keys);
+    }
     [Fact] public void Driven_fans_have_a_zone_preview_and_fans_on_their_own_have_none()
     {
         var s=new LightingSettings{DefaultColor="#102030"};

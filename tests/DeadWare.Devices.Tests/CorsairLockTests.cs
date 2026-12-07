@@ -68,9 +68,10 @@ public sealed class CorsairLockTests:IDisposable
         // Windows marks the lock abandoned when the thread has really ended, a moment after its function returned: a wait of 0 lost that race
         // once under load (the test package build of 2026-11-27). The 5 s is a liveness cap, not a deadline.
         Assert.True(l.Enter(5000));
-        Assert.Equal(1,LogCount("Corsair lock was left held by a program that ended"));
+        Assert.Equal(0,LogCount("Corsair lock was left held by a program that ended"));   // outside review G1: never written while held
         Assert.False(OnAnotherThread(()=>l.Enter(0)));     // the thread that caught it owns it now
         l.Exit();
+        Assert.Equal(1,LogCount("Corsair lock was left held by a program that ended"));   // written once it is let go
         Assert.True(FreeForAnother(l));
         Assert.Equal(1,LogCount("Corsair lock was left held by a program that ended"));
     }

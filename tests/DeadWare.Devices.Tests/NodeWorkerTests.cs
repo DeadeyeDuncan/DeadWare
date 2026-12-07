@@ -181,6 +181,28 @@ public sealed class NodeWorkerTests:IDisposable
         Settled();
     }
 
+    // Deferred minor (final review): a timer period that cannot be begun neither ends the worker's thread nor leaves anything unbalanced; it is
+    // tried again after the next step, logged once, and the stop ends it once.
+    [Fact]
+    public async Task A_timer_period_that_cannot_be_begun_does_not_end_the_worker()
+    {
+        period.ThrowBegins=1;
+        core.Post(Scene());core.Allow(null);
+        var worker=Worker();
+        try
+        {
+            await Waits.Until(()=>core.Snapshot.State=="driving"&&LogCount("fans: the timer period could not be changed (InvalidOperationException)")==1);
+            await Waits.Until(()=>period.Begins==1);                         // tried again after the next step
+            Assert.True(worker.Alive);
+            Assert.Equal(0,period.Ends);
+        }
+        finally{await Stop(worker);}
+        Assert.Equal(1,period.Ends);
+        Assert.Equal(0,period.Unbalanced);
+        Assert.Equal(1,LogCount("fans: the timer period could not be changed (InvalidOperationException)"));
+        Settled();
+    }
+
     // Counts begins and ends; Unbalanced counts an End with no Begin open or a Begin while one is open.
     sealed class CountingPeriod:ITimerPeriod
     {
@@ -188,7 +210,13 @@ public sealed class NodeWorkerTests:IDisposable
         public int Begins=>Volatile.Read(ref begins);
         public int Ends=>Volatile.Read(ref ends);
         public int Unbalanced=>Volatile.Read(ref unbalanced);
-        public void Begin(){Interlocked.Increment(ref begins);if(Interlocked.Increment(ref open)!=1) Interlocked.Increment(ref unbalanced);}
+        // Deferred minor (final review): the next ThrowBegins Begins throw before anything is begun (as a P/Invoke that cannot load winmm would).
+        public int ThrowBegins;
+        public void Begin()
+        {
+            if(Interlocked.Decrement(ref ThrowBegins)>=0) throw new InvalidOperationException("no timer period");
+            Interlocked.Increment(ref begins);if(Interlocked.Increment(ref open)!=1) Interlocked.Increment(ref unbalanced);
+        }
         public void End(){Interlocked.Increment(ref ends);if(Interlocked.Decrement(ref open)!=0) Interlocked.Increment(ref unbalanced);}
     }
 
